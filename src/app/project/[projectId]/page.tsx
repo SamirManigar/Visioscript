@@ -50,7 +50,6 @@ export default function StudioPage() {
   const [showSmartAlign, setShowSmartAlign] = useState(false);
   const [showCuratorModal, setShowCuratorModal] = useState(false);
   const [showExportModal, setShowExportModal] = useState(false);
-  const [mobileView, setMobileView] = useState<'tools' | 'timeline'>('tools');
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
 
 
@@ -950,10 +949,11 @@ Write the complete timestamped voiceover script:`,
             <button
               type="button"
               onClick={() => setMobileDrawerOpen(true)}
-              aria-label="Open editor side menu"
-              className="md:hidden w-9 h-9 rounded-xl bg-white/[0.06] hover:bg-white/10 border border-white/10 flex items-center justify-center text-amber-300 shrink-0"
+              aria-label="Open editor customization menu"
+              className="md:hidden px-2.5 h-8 rounded-lg bg-white/[0.07] hover:bg-white/15 border border-white/15 flex items-center gap-1.5 text-amber-300 text-xs font-bold shrink-0"
             >
               <Menu className="w-4 h-4" />
+              <span>Tools</span>
             </button>
             <button
               onClick={handleBack}
@@ -1027,69 +1027,17 @@ Write the complete timestamped voiceover script:`,
         {/* PLAYBACK CONTROLS */}
         <TimelineControls />
 
-        {/* MOBILE VIEW SWITCHER */}
-        <div className="md:hidden flex border-y border-white/[0.08] bg-[#0D0E13] shrink-0">
-          <button
-            onClick={() => setMobileView('tools')}
-            className={`flex-1 py-2 text-xs font-bold transition ${
-              mobileView === 'tools'
-                ? 'text-amber-300 border-b-2 border-amber-400 bg-white/[0.03]'
-                : 'text-gray-400'
-            }`}
-          >
-            Editor
-          </button>
-          <button
-            onClick={() => setMobileView('timeline')}
-            className={`flex-1 py-2 text-xs font-bold transition ${
-              mobileView === 'timeline'
-                ? 'text-amber-300 border-b-2 border-amber-400 bg-white/[0.03]'
-                : 'text-gray-400'
-            }`}
-          >
-            Timeline
-          </button>
-        </div>
-
-        {/* DESKTOP TIMELINE */}
-        <div className="hidden md:block shrink-0">
+        {/* TIMELINE AT BOTTOM (DESKTOP & MOBILE) */}
+        <div className="shrink-0">
           <Timeline />
         </div>
 
-        {/* MOBILE ACTIVE PANE (TOOLS OR TIMELINE) */}
-        <div className="md:hidden flex-1 min-h-0 flex flex-col overflow-hidden">
-          {mobileView === 'tools' ? (
-            <ToolPanel
-              activeTool={activeTool}
-              isAnalyzing={isAnalyzing}
-              isGeneratingVoice={isGeneratingVoice}
-              isTranscribing={isTranscribing}
-              isDirectingReel={isDirectingReel}
-              previewVoiceUrl={previewVoiceUrl}
-              handleGenerateVoice={handleGenerateVoice}
-              handleApplyVoice={handleApplyVoice}
-              handleAutoCaption={handleAutoCaption}
-              handleRunReelDirector={handleRunReelDirector}
-              handleRegenerateScript={handleRegenerateScript}
-              fileInputRef={fileInputRef}
-              handleFileSelect={handleFileSelect}
-              onOpenCuratorModal={() => setShowCuratorModal(true)}
-            />
-          ) : (
-            <div className="flex-1 min-h-0 flex flex-col bg-[#0E1015] overflow-hidden [&>div]:!h-full">
-              <Timeline />
-            </div>
-          )}
-        </div>
-
-        {/* MOBILE SLIDE-OUT SIDE MENU DRAWER */}
+        {/* MOBILE SLIDE-OUT SIDE MENU DRAWER (ALL EDITOR CUSTOMIZATION SETTINGS) */}
         <Sidebar
           activeTool={activeTool}
           setActiveTool={setActiveTool}
           drawerOpen={mobileDrawerOpen}
           onCloseDrawer={() => setMobileDrawerOpen(false)}
-          mobileView={mobileView}
-          onSelectMobileView={setMobileView}
           onSave={() => {
             setAutoSaveStatus('saving');
             saveProject();
@@ -1098,19 +1046,24 @@ Write the complete timestamped voiceover script:`,
           onExport={() => setShowExportModal(true)}
           onBack={handleBack}
           canExport={Boolean(originalVideoUrl || clips.length > 0)}
-        />
-
-        {/* MOBILE BOTTOM TOOL RAIL */}
-        <div className="md:hidden shrink-0">
-          <Sidebar
+        >
+          <ToolPanel
             activeTool={activeTool}
-            setActiveTool={(t) => {
-              setActiveTool(t);
-              setMobileView('tools');
-            }}
-            mobileLayout
+            isAnalyzing={isAnalyzing}
+            isGeneratingVoice={isGeneratingVoice}
+            isTranscribing={isTranscribing}
+            isDirectingReel={isDirectingReel}
+            previewVoiceUrl={previewVoiceUrl}
+            handleGenerateVoice={handleGenerateVoice}
+            handleApplyVoice={handleApplyVoice}
+            handleAutoCaption={handleAutoCaption}
+            handleRunReelDirector={handleRunReelDirector}
+            handleRegenerateScript={handleRegenerateScript}
+            fileInputRef={fileInputRef}
+            handleFileSelect={handleFileSelect}
+            onOpenCuratorModal={() => setShowCuratorModal(true)}
           />
-        </div>
+        </Sidebar>
 
       </div>
 

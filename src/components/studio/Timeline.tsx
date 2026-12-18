@@ -556,7 +556,7 @@ export const Timeline = () => {
   }
 
   return (
-    <div className="flex flex-col h-64 md:h-72 bg-[#0E1015] border-t border-white/[0.07] select-none relative shrink-0 z-0">
+    <div className="flex flex-col h-[38vh] min-h-[235px] max-h-[300px] md:h-72 md:max-h-none bg-[#0E1015] border-t border-white/[0.07] select-none relative shrink-0 z-0">
       {/* BUFFERING OVERLAY */}
       {bufferState.isBuffering && (
         <div className="absolute inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50">

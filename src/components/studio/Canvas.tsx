@@ -124,8 +124,8 @@ export const Canvas = ({ isProcessing, progress }: CanvasProps) => {
             }}
             className={`${
               aspectRatio === '9:16'
-                ? 'h-full max-h-[34vh] md:max-h-[56vh] aspect-[9/16] ring-1 ring-amber-400/35 rounded-2xl'
-                : 'w-full max-w-[92vw] md:max-w-[740px] max-h-[34vh] md:max-h-[54vh] aspect-video ring-1 ring-white/15 rounded-xl'
+                ? 'h-full max-h-[42vh] md:max-h-[56vh] aspect-[9/16] ring-1 ring-amber-400/35 rounded-2xl'
+                : 'w-full max-w-[94vw] md:max-w-[740px] max-h-[42vh] md:max-h-[54vh] aspect-video ring-1 ring-white/15 rounded-xl'
             } shadow-2xl shadow-black overflow-hidden relative bg-black cursor-pointer group`}
           >
             <div className="w-full h-full pointer-events-none">
