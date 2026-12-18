@@ -4,12 +4,15 @@ import path from 'path';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { getFfmpegPath, resolveLocalMediaPath } from '@/lib/transcription';
+import {
+  getWritableDownloadDir,
+  resolveOrDownloadMediaPath,
+  uploadToVercelBlobIfConfigured,
+} from '@/lib/mediaStorage';
 
 const execFileAsync = promisify(execFile);
 
 export const maxDuration = 120;
-
-const DOWNLOAD_DIR = path.join(process.cwd(), 'public', 'downloads');
 
 export interface VoMergeItem {
   url: string;
@@ -64,13 +67,11 @@ export async function POST(req: Request) {
     if (!fs.existsSync(ffmpeg)) {
       return NextResponse.json({ error: 'FFmpeg binary not found.' }, { status: 500 });
     }
-    if (!fs.existsSync(DOWNLOAD_DIR)) {
-      fs.mkdirSync(DOWNLOAD_DIR, { recursive: true });
-    }
+    const downloadDir = getWritableDownloadDir();
 
     const resolved: Array<{ path: string; rawDur: number; item: VoMergeItem }> = [];
     for (const item of items) {
-      const localPath = resolveLocalMediaPath(item.url);
+      const localPath = await resolveOrDownloadMediaPath(item.url, resolveLocalMediaPath);
       if (!localPath || !fs.existsSync(localPath)) {
         return NextResponse.json({ error: `Audio file not found: ${item.url}` }, { status: 404 });
       }
@@ -80,7 +81,7 @@ export async function POST(req: Request) {
 
     const mergeId = `vo_merged_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
     const outFilename = `${mergeId}.mp3`;
-    const outPath = path.join(DOWNLOAD_DIR, outFilename);
+    const outPath = path.join(downloadDir, outFilename);
 
     const ffmpegArgs: string[] = ['-y'];
     const filterParts: string[] = [];
@@ -180,10 +181,13 @@ export async function POST(req: Request) {
     }
 
     const duration = await probeAudioDuration(ffmpeg, outPath);
+    let publicUrl = `/api/file?f=${outFilename}`;
+    const blobUrl = await uploadToVercelBlobIfConfigured(outFilename, fs.readFileSync(outPath), 'audio/mpeg');
+    if (blobUrl) publicUrl = blobUrl;
 
     return NextResponse.json({
       success: true,
-      url: `/api/file?f=${outFilename}`,
+      url: publicUrl,
       duration: Number(duration.toFixed(2)),
       clipCount: resolved.length,
       offsets,

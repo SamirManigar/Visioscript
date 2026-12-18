@@ -3,11 +3,7 @@ import { google } from 'googleapis';
 import fs from 'fs';
 import path from 'path';
 import { Readable } from 'stream';
-
-const DOWNLOAD_DIR = path.join(process.cwd(), 'public', 'downloads');
-if (!fs.existsSync(DOWNLOAD_DIR)) {
-  fs.mkdirSync(DOWNLOAD_DIR, { recursive: true });
-}
+import { getWritableDownloadDir, uploadToVercelBlobIfConfigured } from '@/lib/mediaStorage';
 
 export async function POST(req: Request) {
   try {
@@ -25,11 +21,24 @@ export async function POST(req: Request) {
 
     const buffer = Buffer.from(await file.arrayBuffer());
 
-    // 1. Always save locally first to guarantee an instant streamable URL
+    // 1. Always save locally first (uses /tmp on Vercel serverless, public/downloads locally)
+    const downloadDir = getWritableDownloadDir();
     const safeName = `${Date.now()}_${path.basename(file.name || 'uploaded_video.mp4').replace(/[^a-zA-Z0-9._-]/g, '_')}`;
-    const localFilePath = path.join(DOWNLOAD_DIR, safeName);
+    const localFilePath = path.join(downloadDir, safeName);
     fs.writeFileSync(localFilePath, buffer);
     const localUrl = `/api/file?f=${safeName}`;
+
+    // If running on serverless with Vercel Blob configured, persist to durable Blob storage
+    const blobUrl = await uploadToVercelBlobIfConfigured(safeName, buffer, file.type || 'application/octet-stream');
+    if (blobUrl) {
+      return NextResponse.json({
+        url: blobUrl,
+        localUrl: blobUrl,
+        source: 'vercel-blob',
+        fileName: file.name,
+        size: buffer.length,
+      });
+    }
 
     if (localOnly) {
       return NextResponse.json({
@@ -84,8 +93,9 @@ export async function POST(req: Request) {
             source: 'drive',
           });
         }
-      } catch (driveErr: any) {
-        console.warn(`⚠️ Google Drive upload failed (${driveErr?.message || 'OAuth error'}). Using local storage fallback.`);
+      } catch (driveErr: unknown) {
+        const msg = driveErr instanceof Error ? driveErr.message : 'OAuth error';
+        console.warn(`⚠️ Google Drive upload failed (${msg}). Using local storage fallback.`);
       }
     }
 
@@ -95,9 +105,10 @@ export async function POST(req: Request) {
       source: 'local',
     });
 
-  } catch (error: any) {
+  } catch (error: unknown) {
+    const details = error instanceof Error ? error.message : 'Unknown upload error';
     console.error('Upload Error:', error);
-    return NextResponse.json({ error: 'Upload Failed', details: error?.message }, { status: 500 });
+    return NextResponse.json({ error: 'Upload Failed', details }, { status: 500 });
   }
 }
 

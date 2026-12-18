@@ -1,17 +1,18 @@
 import { NextResponse } from 'next/server';
 import fs from 'fs';
 import path from 'path';
+import { findStoredDownloadFile } from '@/lib/mediaStorage';
 
 export async function GET(req: Request) {
   const url = new URL(req.url);
   const file = url.searchParams.get("f");
   if (!file) return new NextResponse("Missing file parameter", { status: 400 });
 
-  // Sanitize filename to prevent directory traversal
+  // Sanitize filename and check both /tmp and public/downloads
   const safeFilename = path.basename(file);
-  const filePath = path.join(process.cwd(), "public", "downloads", safeFilename);
+  const filePath = findStoredDownloadFile(safeFilename);
 
-  if (!fs.existsSync(filePath)) {
+  if (!filePath || !fs.existsSync(filePath)) {
     return new NextResponse("File not found", { status: 404 });
   }
 

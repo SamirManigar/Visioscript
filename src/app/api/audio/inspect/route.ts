@@ -12,12 +12,15 @@ import {
   transcribeWithGroqWhisper,
   type CaptionSegment,
 } from '@/lib/transcription';
+import {
+  getWritableDownloadDir,
+  resolveOrDownloadMediaPath,
+  uploadToVercelBlobIfConfigured,
+} from '@/lib/mediaStorage';
 
 const execFileAsync = promisify(execFile);
 
 export const maxDuration = 120;
-
-const DOWNLOAD_DIR = path.join(process.cwd(), 'public', 'downloads');
 
 async function probeDurationAndSilence(
   ffmpeg: string,
@@ -83,19 +86,17 @@ export async function POST(req: Request) {
     if (!fs.existsSync(ffmpeg)) {
       return NextResponse.json({ error: 'FFmpeg binary not found.' }, { status: 500 });
     }
-    if (!fs.existsSync(DOWNLOAD_DIR)) {
-      fs.mkdirSync(DOWNLOAD_DIR, { recursive: true });
-    }
+    const downloadDir = getWritableDownloadDir();
 
     if (action === 'normalize_bgm') {
       const { bgmUrl } = body;
-      const localBgm = resolveLocalMediaPath(bgmUrl);
+      const localBgm = await resolveOrDownloadMediaPath(bgmUrl, resolveLocalMediaPath);
       if (!localBgm || !fs.existsSync(localBgm)) {
         return NextResponse.json({ error: 'BGM file not found.' }, { status: 404 });
       }
 
       const outName = `bgm_norm_${Date.now()}_${Math.random().toString(36).slice(2, 6)}.mp3`;
-      const outPath = path.join(DOWNLOAD_DIR, outName);
+      const outPath = path.join(downloadDir, outName);
 
       await execFileAsync(ffmpeg, [
         '-y',
@@ -114,9 +115,13 @@ export async function POST(req: Request) {
       ]);
 
       const info = await probeDurationAndSilence(ffmpeg, outPath);
+      let publicUrl = `/api/file?f=${outName}`;
+      const blobUrl = await uploadToVercelBlobIfConfigured(outName, fs.readFileSync(outPath), 'audio/mpeg');
+      if (blobUrl) publicUrl = blobUrl;
+
       return NextResponse.json({
         success: true,
-        url: `/api/file?f=${outName}`,
+        url: publicUrl,
         duration: info.duration,
       });
     }
@@ -143,7 +148,7 @@ export async function POST(req: Request) {
     const parts = [];
     for (let i = 0; i < audioUrls.length; i++) {
       const url = audioUrls[i];
-      const localPath = resolveLocalMediaPath(url);
+      const localPath = await resolveOrDownloadMediaPath(url, resolveLocalMediaPath);
       if (!localPath || !fs.existsSync(localPath)) {
         parts.push({
           index: i,

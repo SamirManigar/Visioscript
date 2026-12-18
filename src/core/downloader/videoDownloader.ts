@@ -3,14 +3,9 @@ import fs from "fs";
 import path from "path";
 import { promisify } from "util";
 import ffmpegPath from "ffmpeg-static";
+import { getWritableDownloadDir } from "@/lib/mediaStorage";
 
 const execFileAsync = promisify(execFile);
-const DOWNLOAD_DIR = path.join(process.cwd(), "public", "downloads");
-
-// Ensure downloads directory exists
-if (!fs.existsSync(DOWNLOAD_DIR)) {
-  fs.mkdirSync(DOWNLOAD_DIR, { recursive: true });
-}
 
 // Locate yt-dlp binary
 function getYtDlpBinary(): string {
@@ -109,9 +104,10 @@ export async function downloadAndEncodeClip(
     clipId = clipId || Buffer.from(targetUrl).toString("base64url").slice(0, 16);
   }
 
+  const downloadDir = getWritableDownloadDir();
   const fileName = `${clipId}.mp4`;
-  const localPath = path.join(DOWNLOAD_DIR, fileName);
-  const tempPath = path.join(DOWNLOAD_DIR, `${clipId}.temp.mp4`);
+  const localPath = path.join(downloadDir, fileName);
+  const tempPath = path.join(downloadDir, `${clipId}.temp.mp4`);
   const localUrl = `/api/file?f=${fileName}`;
 
   // If already downloaded and encoded, return directly

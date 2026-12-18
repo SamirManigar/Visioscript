@@ -3,10 +3,10 @@ import path from 'path';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { createClient } from '@deepgram/sdk';
+import { findStoredDownloadFile, getWritableDownloadDir } from '@/lib/mediaStorage';
 
 const execFileAsync = promisify(execFile);
 
-const DOWNLOAD_DIR = path.join(process.cwd(), 'public', 'downloads');
 const AUDIO_DIR = path.join(process.cwd(), 'public', 'audio');
 
 export interface WordTiming {
@@ -55,8 +55,8 @@ export function resolveLocalMediaPath(urlOrPath: string): string | null {
   }
 
   if (filename) {
-    const p = path.join(DOWNLOAD_DIR, path.basename(filename));
-    if (fs.existsSync(p)) return p;
+    const p = findStoredDownloadFile(filename);
+    if (p) return p;
   }
   return null;
 }
@@ -78,9 +78,7 @@ export async function extractCompactAudioMp3(options: {
   mimeType?: string;
 }): Promise<Buffer> {
   const ffmpeg = getFfmpegPath();
-  if (!fs.existsSync(DOWNLOAD_DIR)) {
-    fs.mkdirSync(DOWNLOAD_DIR, { recursive: true });
-  }
+  const downloadDir = getWritableDownloadDir();
 
   const tempInputs: string[] = [];
   let inputPath: string | null = null;
@@ -92,7 +90,7 @@ export async function extractCompactAudioMp3(options: {
         const res = await fetch(options.mediaUrl);
         if (!res.ok) throw new Error(`Failed to fetch media URL (${res.status})`);
         const buf = Buffer.from(await res.arrayBuffer());
-        const tmpIn = path.join(DOWNLOAD_DIR, `tmp_tr_in_${Date.now()}.bin`);
+        const tmpIn = path.join(downloadDir, `tmp_tr_in_${Date.now()}.bin`);
         fs.writeFileSync(tmpIn, buf);
         tempInputs.push(tmpIn);
         inputPath = tmpIn;
@@ -107,7 +105,7 @@ export async function extractCompactAudioMp3(options: {
           : options.mimeType?.includes('mp4')
             ? 'mp4'
             : 'bin';
-      const tmpIn = path.join(DOWNLOAD_DIR, `tmp_tr_in_${Date.now()}.${ext}`);
+      const tmpIn = path.join(downloadDir, `tmp_tr_in_${Date.now()}.${ext}`);
       fs.writeFileSync(tmpIn, Buffer.from(options.mediaData, 'base64'));
       tempInputs.push(tmpIn);
       inputPath = tmpIn;
@@ -117,7 +115,7 @@ export async function extractCompactAudioMp3(options: {
       throw new Error('Could not locate media file for transcription.');
     }
 
-    const tmpOut = path.join(DOWNLOAD_DIR, `tmp_tr_out_${Date.now()}_${Math.random().toString(36).slice(2, 6)}.mp3`);
+    const tmpOut = path.join(downloadDir, `tmp_tr_out_${Date.now()}_${Math.random().toString(36).slice(2, 6)}.mp3`);
     tempInputs.push(tmpOut);
 
     await execFileAsync(ffmpeg, [

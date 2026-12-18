@@ -1,8 +1,7 @@
 import fs from "fs";
 import path from "path";
 import { downloadAndEncodeClip, extractUrlMetadata, UniversalClipMetadata } from "@/core/downloader/videoDownloader";
-
-const DOWNLOAD_DIR = path.join(process.cwd(), "public", "downloads");
+import { getWritableDownloadDir } from "@/lib/mediaStorage";
 
 // Multi-key helper for Gemini
 export function getGeminiApiKeys(): string[] {
@@ -43,7 +42,7 @@ export async function generateNarrationAudio(
   if (apiKeys.length === 0 || !text.trim()) return null;
 
   const audioFileName = `narration_${clipId}.mp3`;
-  const audioFilePath = path.join(DOWNLOAD_DIR, audioFileName);
+  const audioFilePath = path.join(getWritableDownloadDir(), audioFileName);
 
   if (fs.existsSync(audioFilePath)) {
     return `/api/file?f=${audioFileName}`;
@@ -116,7 +115,7 @@ export async function extractKeyframesForClip(
 
   for (const t of timestamps) {
     const tmpFrame = path.join(
-      DOWNLOAD_DIR,
+      getWritableDownloadDir(),
       `f_${Date.now()}_${Math.random().toString(36).slice(2, 7)}.jpg`
     );
     try {

@@ -3,12 +3,16 @@ import fs from 'fs';
 import path from 'path';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
+import {
+  findStoredDownloadFile,
+  getWritableDownloadDir,
+  uploadToVercelBlobIfConfigured,
+} from '@/lib/mediaStorage';
 
 const execFileAsync = promisify(execFile);
 
 export const maxDuration = 300;
 
-const DOWNLOAD_DIR = path.join(process.cwd(), 'public', 'downloads');
 const AUDIO_DIR = path.join(process.cwd(), 'public', 'audio');
 const FONTS_DIR = path.join(process.cwd(), 'public', 'fonts');
 
@@ -54,8 +58,8 @@ async function resolveLocalMediaFile(urlOrPath: string): Promise<string | null> 
   }
 
   if (filename) {
-    const candidate = path.join(DOWNLOAD_DIR, path.basename(filename));
-    if (fs.existsSync(candidate)) {
+    const candidate = findStoredDownloadFile(filename);
+    if (candidate) {
       return candidate;
     }
   }
@@ -64,7 +68,7 @@ async function resolveLocalMediaFile(urlOrPath: string): Promise<string | null> 
     try {
       const ext = cleanUrl.includes('.mp3') ? 'mp3' : cleanUrl.includes('.wav') ? 'wav' : 'mp4';
       const tempName = `temp_dl_${Date.now()}_${Math.random().toString(36).substring(2, 7)}.${ext}`;
-      const tempPath = path.join(DOWNLOAD_DIR, tempName);
+      const tempPath = path.join(getWritableDownloadDir(), tempName);
       const res = await fetch(cleanUrl);
       if (!res.ok) return null;
       const buffer = Buffer.from(await res.arrayBuffer());
@@ -378,9 +382,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'FFmpeg binary not found on server.' }, { status: 500 });
     }
 
-    if (!fs.existsSync(DOWNLOAD_DIR)) {
-      fs.mkdirSync(DOWNLOAD_DIR, { recursive: true });
-    }
+    const downloadDir = getWritableDownloadDir();
 
     let targetW = 1920;
     let targetH = 1080;
@@ -403,7 +405,7 @@ export async function POST(req: Request) {
     }
 
     const exportId = `export_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
-    const finalOutputPath = path.join(DOWNLOAD_DIR, `${exportId}.mp4`);
+    const finalOutputPath = path.join(downloadDir, `${exportId}.mp4`);
     tempFilesToClean.push(finalOutputPath);
 
     const isVertical = aspectRatio === '9:16';
@@ -528,7 +530,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 
         accumulatedTimelineTime += clipDur;
 
-        const segmentOutPath = path.join(DOWNLOAD_DIR, `seg_${exportId}_${i}.mp4`);
+        const segmentOutPath = path.join(downloadDir, `seg_${exportId}_${i}.mp4`);
         tempFilesToClean.push(segmentOutPath);
 
         const narrationLocalAudio =
@@ -625,7 +627,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         assEvents.push(...buildEditorialOverlayAssEvents(reelTemplate, targetW, targetH, totalDuration));
       }
 
-      const intermediateConcat = path.join(DOWNLOAD_DIR, `inter_${exportId}.mp4`);
+      const intermediateConcat = path.join(downloadDir, `inter_${exportId}.mp4`);
       tempFilesToClean.push(intermediateConcat);
 
       if (isEditorial && segmentPaths.length > 1) {
@@ -645,7 +647,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         xfArgs.push('-filter_complex', xfParts.join(';'), '-map', `[${prevLbl}]`, '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '16', '-pix_fmt', 'yuv420p', intermediateConcat);
         await execFileAsync(ffmpeg, xfArgs);
       } else {
-        const concatListPath = path.join(DOWNLOAD_DIR, `concat_${exportId}.txt`);
+        const concatListPath = path.join(downloadDir, `concat_${exportId}.txt`);
         tempFilesToClean.push(concatListPath);
         fs.writeFileSync(concatListPath, segmentPaths.map((p) => `file '${p.replace(/\\/g, '/')}'`).join('\n'));
         await execFileAsync(ffmpeg, ['-y', '-f', 'concat', '-safe', '0', '-i', concatListPath, '-c', 'copy', intermediateConcat]);
@@ -659,7 +661,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
       }
 
       if (assEvents.length > 0) {
-        const assPath = path.join(DOWNLOAD_DIR, `sub_${exportId}.ass`);
+        const assPath = path.join(downloadDir, `sub_${exportId}.ass`);
         tempFilesToClean.push(assPath);
         fs.writeFileSync(assPath, assHeader + assEvents.join('\n') + '\n');
         const safeAss = escapeFfmpegFilterPath(assPath);
@@ -791,7 +793,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
       }
 
       if (assEvents.length > 0) {
-        const assPath = path.join(DOWNLOAD_DIR, `sub_${exportId}.ass`);
+        const assPath = path.join(downloadDir, `sub_${exportId}.ass`);
         tempFilesToClean.push(assPath);
         fs.writeFileSync(assPath, assHeader + assEvents.join('\n') + '\n');
         const safeAss = escapeFfmpegFilterPath(assPath);
@@ -885,10 +887,17 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     }
 
     const cleanFilename = `${(name || 'visioscript_export').replace(/[^a-zA-Z0-9_-]/g, '_')}_${aspectRatio.replace(':', 'x')}_${resolution}.mp4`;
+    let downloadUrl = `/api/file?f=${path.basename(finalOutputPath)}`;
+    const blobUrl = await uploadToVercelBlobIfConfigured(
+      path.basename(finalOutputPath),
+      fs.readFileSync(finalOutputPath),
+      'video/mp4'
+    );
+    if (blobUrl) downloadUrl = blobUrl;
 
     return NextResponse.json({
       success: true,
-      downloadUrl: `/api/file?f=${path.basename(finalOutputPath)}`,
+      downloadUrl,
       fileName: cleanFilename,
       sizeBytes: outputStats.size,
       aspectRatio,
