@@ -6,14 +6,14 @@ const nextConfig: NextConfig = {
     root: path.resolve(__dirname),
   },
   outputFileTracingRoot: path.resolve(__dirname),
-  // 1. Enable SharedArrayBuffer for FFmpeg (CRITICAL for video editing)
+  // Single-threaded @ffmpeg/core works without SharedArrayBuffer/COEP require-corp,
+  // avoiding ERR_BLOCKED_BY_RESPONSE.NotSameOriginAfterDefaultedToSameOriginByCoep on Vercel Blob media.
   async headers() {
     return [
       {
         source: "/(.*)",
         headers: [
-          { key: "Cross-Origin-Opener-Policy", value: "same-origin" },
-          { key: "Cross-Origin-Embedder-Policy", value: "require-corp" },
+          { key: "Cross-Origin-Opener-Policy", value: "same-origin-allow-popups" },
         ],
       },
     ];

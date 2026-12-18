@@ -6,14 +6,12 @@ import {
   Download,
   Loader2,
   CheckCircle2,
-  Film,
   Sparkles,
   AlertCircle,
   Smartphone,
   Monitor,
   Music,
   ShieldCheck,
-  Settings2,
   Gauge
 } from 'lucide-react';
 import { useTimelineStore } from '@/core/stores/useTimelineStore';
@@ -27,11 +25,7 @@ interface ExportModalProps {
 export const ExportModal: React.FC<ExportModalProps> = ({ isOpen, onClose, projectId }) => {
   const {
     originalVideoUrl,
-    audioUrl,
     clips,
-    captions,
-    bgmUrl,
-    bgmVolume,
     enableAntiCopyright: storeAntiCopyright,
     aspectRatio: storeAspectRatio,
     setAspectRatio,
@@ -49,6 +43,15 @@ export const ExportModal: React.FC<ExportModalProps> = ({ isOpen, onClose, proje
   const [resolution, setResolution] = useState<'720p' | '1080p' | '4k'>('1080p');
   const [fps, setFps] = useState<30 | 60>(30);
   const [quality, setQuality] = useState<'fast' | 'balanced' | 'high'>('balanced');
+
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      const host = window.location.hostname;
+      if (host !== 'localhost' && host !== '127.0.0.1') {
+        setResolution('720p');
+      }
+    }
+  }, []);
   const [includeBgm, setIncludeBgm] = useState<boolean>(true);
   const [enableShield, setEnableShield] = useState<boolean>(storeAntiCopyright ?? true);
   const [burnCaptions, setBurnCaptions] = useState<boolean>(true);
@@ -64,7 +67,15 @@ export const ExportModal: React.FC<ExportModalProps> = ({ isOpen, onClose, proje
   const hasSequence = Array.isArray(clips) && clips.length > 0;
   const hasMedia = hasSequence || !!originalVideoUrl;
 
-  const handleStartExport = async () => {
+  const handleStartExport = async (override?: {
+    resolution?: '720p' | '1080p' | '4k';
+    quality?: 'fast' | 'balanced' | 'high';
+  }) => {
+    const activeResolution = override?.resolution ?? resolution;
+    const activeQuality = override?.quality ?? quality;
+    if (override?.resolution) setResolution(override.resolution);
+    if (override?.quality) setQuality(override.quality);
+
     if (!hasMedia) {
       setError('Please add video clips to your timeline before exporting.');
       return;
@@ -125,9 +136,9 @@ export const ExportModal: React.FC<ExportModalProps> = ({ isOpen, onClose, proje
           bgmUrl: resolvedBgmUrl,
           bgmVolume: currentBgmVolume ?? 0.12,
           aspectRatio,
-          resolution,
+          resolution: activeResolution,
           fps,
-          quality,
+          quality: activeQuality,
           enableAntiCopyright: enableShield,
         }),
       });
@@ -135,6 +146,11 @@ export const ExportModal: React.FC<ExportModalProps> = ({ isOpen, onClose, proje
       clearInterval(progressTimer);
 
       if (!response.ok) {
+        if (response.status === 504 || response.status === 502) {
+          throw new Error(
+            'Cloud render timed out (504). Serverless containers have a short render window — click "Retry at 720p Fast" below for rapid rendering.'
+          );
+        }
         const errData = await response.json().catch(() => ({}));
         throw new Error(errData.error || `Export failed with status ${response.status}`);
       }
@@ -147,15 +163,16 @@ export const ExportModal: React.FC<ExportModalProps> = ({ isOpen, onClose, proje
       // Trigger automatic file download
       const a = document.createElement('a');
       a.href = result.downloadUrl;
-      a.download = result.fileName || `visioscript_export_${aspectRatio.replace(':', 'x')}_${resolution}.mp4`;
+      a.download = result.fileName || `visioscript_export_${aspectRatio.replace(':', 'x')}_${activeResolution}.mp4`;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
 
-    } catch (err: any) {
+    } catch (err: unknown) {
+      const errorObj = err as { message?: string };
       clearInterval(progressTimer);
       console.error('Export Error:', err);
-      setError(err?.message || 'Failed to export video. Please try again.');
+      setError(errorObj?.message || 'Failed to export video. Please try again.');
     } finally {
       setIsExporting(false);
     }
@@ -190,9 +207,20 @@ export const ExportModal: React.FC<ExportModalProps> = ({ isOpen, onClose, proje
         {/* Body */}
         <div className="py-5 space-y-4">
           {error && (
-            <div className="p-3 bg-red-500/10 border border-red-500/20 rounded-xl flex items-start gap-2.5 text-red-300 text-xs">
-              <AlertCircle className="w-4 h-4 shrink-0 text-red-400 mt-0.5" />
-              <span>{error}</span>
+            <div className="p-3 bg-red-500/10 border border-red-500/20 rounded-xl space-y-2 text-red-300 text-xs">
+              <div className="flex items-start gap-2.5">
+                <AlertCircle className="w-4 h-4 shrink-0 text-red-400 mt-0.5" />
+                <span>{error}</span>
+              </div>
+              {!isExporting && (resolution !== '720p' || quality !== 'fast') && (
+                <button
+                  type="button"
+                  onClick={() => handleStartExport({ resolution: '720p', quality: 'fast' })}
+                  className="px-3 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-200 font-semibold text-[11px] transition"
+                >
+                  Retry at 720p Fast
+                </button>
+              )}
             </div>
           )}
 
@@ -318,14 +346,14 @@ export const ExportModal: React.FC<ExportModalProps> = ({ isOpen, onClose, proje
             </label>
             <div className="grid grid-cols-3 gap-2">
               {[
-                { id: 'fast', label: 'Fast Render', sub: 'CRF 26' },
-                { id: 'balanced', label: 'Balanced', sub: 'CRF 22 (Rec)' },
-                { id: 'high', label: 'Crisp / High', sub: 'CRF 18 Master' },
+                { id: 'fast' as const, label: 'Fast Render', sub: 'CRF 26' },
+                { id: 'balanced' as const, label: 'Balanced', sub: 'CRF 22 (Rec)' },
+                { id: 'high' as const, label: 'Crisp / High', sub: 'CRF 18 Master' },
               ].map((p) => (
                 <button
                   key={p.id}
                   type="button"
-                  onClick={() => setQuality(p.id as any)}
+                  onClick={() => setQuality(p.id)}
                   disabled={isExporting}
                   className={`p-2 rounded-xl border text-center transition ${
                     quality === p.id
@@ -430,7 +458,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({ isOpen, onClose, proje
             Cancel
           </button>
           <button
-            onClick={handleStartExport}
+            onClick={() => handleStartExport()}
             disabled={isExporting || !hasMedia}
             className="flex-1 py-2.5 bg-gradient-to-r from-purple-600 to-pink-600 hover:from-purple-500 hover:to-pink-500 disabled:opacity-40 disabled:cursor-not-allowed text-white rounded-xl text-xs font-bold transition flex items-center justify-center gap-2 shadow-lg shadow-purple-900/20"
           >
