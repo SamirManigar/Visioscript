@@ -23,6 +23,7 @@ import CaptionStyleEditor from '@/components/NEW/CaptionStyleEditor';
 import { ScriptAssistant } from './ScriptAssistant';
 import { CuratorPanel } from '@/components/studio/CuratorPanel';
 import { processAudioSpeed } from '@/core/ffmpeg/actions';
+import { uploadMediaFile } from '@/lib/clientUpload';
 import React, { useRef, useState } from 'react';
 
 export interface CaptionGenOptions {
@@ -65,13 +66,8 @@ async function getAudioDuration(audioUrl: string): Promise<number> {
 }
 
 async function uploadMediaLocally(file: File): Promise<string> {
-  const form = new FormData();
-  form.append('file', file);
-  form.append('localOnly', '1');
-  const res = await fetch('/api/upload?localOnly=1', { method: 'POST', body: form });
-  if (!res.ok) throw new Error('Upload failed');
-  const data = await res.json();
-  return data.localUrl || data.url;
+  const { localUrl } = await uploadMediaFile(file, { localOnly: true });
+  return localUrl;
 }
 
 export const ToolPanel = ({

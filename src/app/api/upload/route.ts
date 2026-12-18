@@ -19,23 +19,65 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'No file found' }, { status: 400 });
     }
 
-    const buffer = Buffer.from(await file.arrayBuffer());
+    const downloadDir = getWritableDownloadDir();
+    const chunkIndexRaw = formData.get('chunkIndex');
+    const totalChunksRaw = formData.get('totalChunks');
+    const uploadIdRaw = formData.get('uploadId');
+    const origNameRaw = (formData.get('fileName') as string) || file.name || 'uploaded_video.mp4';
+    const mimeType = (formData.get('mimeType') as string) || file.type || 'application/octet-stream';
+
+    let buffer: Buffer;
+
+    if (chunkIndexRaw !== null && totalChunksRaw !== null && uploadIdRaw) {
+      const chunkIndex = Number(chunkIndexRaw);
+      const totalChunks = Number(totalChunksRaw);
+      const uploadId = String(uploadIdRaw).replace(/[^a-zA-Z0-9_-]/g, '');
+      const partPath = path.join(downloadDir, `chunk_${uploadId}_${chunkIndex}.part`);
+      fs.writeFileSync(partPath, Buffer.from(await file.arrayBuffer()));
+
+      if (chunkIndex < totalChunks - 1) {
+        return NextResponse.json({ ok: true, chunkIndex, totalChunks });
+      }
+
+      // Assemble all chunks in order on the final chunk
+      const chunks: Buffer[] = [];
+      for (let i = 0; i < totalChunks; i++) {
+        const p = path.join(downloadDir, `chunk_${uploadId}_${i}.part`);
+        if (!fs.existsSync(p)) {
+          return NextResponse.json(
+            { error: `Missing upload chunk ${i + 1}/${totalChunks}. Please retry upload.` },
+            { status: 409 }
+          );
+        }
+        chunks.push(fs.readFileSync(p));
+      }
+      buffer = Buffer.concat(chunks);
+      for (let i = 0; i < totalChunks; i++) {
+        const p = path.join(downloadDir, `chunk_${uploadId}_${i}.part`);
+        try {
+          fs.unlinkSync(p);
+        } catch {
+          // ignore
+        }
+      }
+    } else {
+      buffer = Buffer.from(await file.arrayBuffer());
+    }
 
     // 1. Always save locally first (uses /tmp on Vercel serverless, public/downloads locally)
-    const downloadDir = getWritableDownloadDir();
-    const safeName = `${Date.now()}_${path.basename(file.name || 'uploaded_video.mp4').replace(/[^a-zA-Z0-9._-]/g, '_')}`;
+    const safeName = `${Date.now()}_${path.basename(origNameRaw).replace(/[^a-zA-Z0-9._-]/g, '_')}`;
     const localFilePath = path.join(downloadDir, safeName);
     fs.writeFileSync(localFilePath, buffer);
     const localUrl = `/api/file?f=${safeName}`;
 
     // If running on serverless with Vercel Blob configured, persist to durable Blob storage
-    const blobUrl = await uploadToVercelBlobIfConfigured(safeName, buffer, file.type || 'application/octet-stream');
+    const blobUrl = await uploadToVercelBlobIfConfigured(safeName, buffer, mimeType);
     if (blobUrl) {
       return NextResponse.json({
         url: blobUrl,
         localUrl: blobUrl,
         source: 'vercel-blob',
-        fileName: file.name,
+        fileName: origNameRaw,
         size: buffer.length,
       });
     }
@@ -45,7 +87,7 @@ export async function POST(req: Request) {
         url: localUrl,
         localUrl,
         source: 'local',
-        fileName: file.name,
+        fileName: origNameRaw,
         size: buffer.length,
       });
     }

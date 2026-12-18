@@ -31,6 +31,7 @@ import {
   defaultReelTemplate,
 } from '@/core/stores/useTimelineStore';
 import { extractTimestampedFrames } from '@/core/utils/frameExtractor';
+import { uploadMediaFile } from '@/lib/clientUpload';
 import {
   REEL_XFADE_SEC,
   fitClipsToTargetDuration,
@@ -270,16 +271,8 @@ function readMediaDuration(file: File, kind: 'video' | 'audio'): Promise<number>
 }
 
 async function uploadLocalFile(file: File): Promise<string> {
-  const form = new FormData();
-  form.append('file', file);
-  form.append('localOnly', '1');
-  const res = await fetch('/api/upload?localOnly=1', {
-    method: 'POST',
-    body: form,
-  });
-  if (!res.ok) throw new Error(`Failed to upload ${file.name}`);
-  const data = await res.json();
-  return data.localUrl || data.url;
+  const { localUrl } = await uploadMediaFile(file, { localOnly: true });
+  return localUrl;
 }
 
 export const EditorialReelModal: React.FC<EditorialReelModalProps> = ({ isOpen, onClose }) => {

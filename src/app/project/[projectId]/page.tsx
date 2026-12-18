@@ -11,6 +11,7 @@ import { mergeAudioWithVideo } from '../../../core/ffmpeg/actions';
 
 // Utils
 import { applySmartAlignment } from '@/core/utils/intelligentSmartAlign';
+import { uploadMediaFile } from '@/lib/clientUpload';
 
 // Components
 import { Sidebar } from '../../../components/layout/Sidebar';
@@ -500,20 +501,14 @@ Write the complete timestamped voiceover script:`,
             // fallback
           }
           URL.revokeObjectURL(localBlobUrl);
-          const form = new FormData();
-          form.append('file', f);
-          form.append('localOnly', '1');
-          const res = await fetch('/api/upload?localOnly=1', { method: 'POST', body: form });
-          if (res.ok) {
-            const data = await res.json();
-            addDirectMediaItem({
-              id: Math.random().toString(36).slice(2, 9),
-              url: data.localUrl || data.url,
-              type: 'video',
-              name: f.name,
-              duration: dur,
-            });
-          }
+          const { localUrl: uploadedUrl } = await uploadMediaFile(f, { localOnly: true });
+          addDirectMediaItem({
+            id: Math.random().toString(36).slice(2, 9),
+            url: uploadedUrl,
+            type: 'video',
+            name: f.name,
+            duration: dur,
+          });
         }
       } finally {
         setIsUploading(false);
