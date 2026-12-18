@@ -23,7 +23,7 @@ import CaptionStyleEditor from '@/components/NEW/CaptionStyleEditor';
 import { ScriptAssistant } from './ScriptAssistant';
 import { CuratorPanel } from '@/components/studio/CuratorPanel';
 import { processAudioSpeed } from '@/core/ffmpeg/actions';
-import { uploadMediaFile } from '@/lib/clientUpload';
+import { fileToDataUrl, uploadMediaFile } from '@/lib/clientUpload';
 import React, { useRef, useState } from 'react';
 
 export interface CaptionGenOptions {
@@ -507,11 +507,17 @@ const ReelOverlayPanel = ({
     if (files.length === 0) return;
     setUploadingKind('vo');
     try {
-      const urls = await Promise.all(files.map((f) => uploadMediaLocally(f)));
+      const items = await Promise.all(
+        files.map(async (f) => ({
+          url: await uploadMediaLocally(f),
+          dataUrl: f.size <= 3_000_000 ? await fileToDataUrl(f).catch(() => undefined) : undefined,
+          pauseAfter: 0.35,
+        }))
+      );
       const mergeRes = await fetch('/api/audio/merge', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ audioUrls: urls, trimSilence: true, gapSeconds: 0.35 }),
+        body: JSON.stringify({ voItems: items, trimSilence: true, gapSeconds: 0.35 }),
       });
       if (!mergeRes.ok) throw new Error('Audio merge failed');
       const data = await mergeRes.json();
@@ -530,10 +536,11 @@ const ReelOverlayPanel = ({
     setUploadingKind('bgm');
     try {
       const rawUrl = await uploadMediaLocally(file);
+      const bgmDataUrl = file.size <= 3_000_000 ? await fileToDataUrl(file).catch(() => null) : null;
       const normRes = await fetch('/api/audio/inspect', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'normalize_bgm', bgmUrl: rawUrl }),
+        body: JSON.stringify({ action: 'normalize_bgm', bgmUrl: rawUrl, bgmDataUrl }),
       });
       if (normRes.ok) {
         const d = await normRes.json();
@@ -1197,11 +1204,17 @@ const VoiceAudioMixerPanel = ({
     if (files.length === 0) return;
     setBusy('vo');
     try {
-      const urls = await Promise.all(files.map((f) => uploadMediaLocally(f)));
+      const items = await Promise.all(
+        files.map(async (f) => ({
+          url: await uploadMediaLocally(f),
+          dataUrl: f.size <= 3_000_000 ? await fileToDataUrl(f).catch(() => undefined) : undefined,
+          pauseAfter: 0.35,
+        }))
+      );
       const res = await fetch('/api/audio/merge', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ audioUrls: urls, trimSilence: true, gapSeconds: 0.35 }),
+        body: JSON.stringify({ voItems: items, trimSilence: true, gapSeconds: 0.35 }),
       });
       if (!res.ok) throw new Error('Failed to process voiceover');
       const data = await res.json();
@@ -1220,10 +1233,11 @@ const VoiceAudioMixerPanel = ({
     setBusy('bgm');
     try {
       const rawUrl = await uploadMediaLocally(file);
+      const bgmDataUrl = file.size <= 3_000_000 ? await fileToDataUrl(file).catch(() => null) : null;
       const normRes = await fetch('/api/audio/inspect', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'normalize_bgm', bgmUrl: rawUrl }),
+        body: JSON.stringify({ action: 'normalize_bgm', bgmUrl: rawUrl, bgmDataUrl }),
       });
       if (normRes.ok) {
         const d = await normRes.json();

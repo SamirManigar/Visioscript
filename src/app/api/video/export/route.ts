@@ -7,6 +7,7 @@ import {
   findStoredDownloadFile,
   getWritableDownloadDir,
   uploadToVercelBlobIfConfigured,
+  writeDataUrlToTempFile,
 } from '@/lib/mediaStorage';
 
 const execFileAsync = promisify(execFile);
@@ -40,6 +41,10 @@ function escapeFfmpegFilterPath(p: string): string {
 
 async function resolveLocalMediaFile(urlOrPath: string): Promise<string | null> {
   if (!urlOrPath) return null;
+
+  if (urlOrPath.startsWith('data:')) {
+    return writeDataUrlToTempFile(urlOrPath, 'export_data');
+  }
 
   if (path.isAbsolute(urlOrPath) && fs.existsSync(urlOrPath)) {
     return urlOrPath;

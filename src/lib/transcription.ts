@@ -3,7 +3,11 @@ import path from 'path';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { createClient } from '@deepgram/sdk';
-import { findStoredDownloadFile, getWritableDownloadDir } from '@/lib/mediaStorage';
+import {
+  findStoredDownloadFile,
+  getWritableDownloadDir,
+  writeDataUrlToTempFile,
+} from '@/lib/mediaStorage';
 
 const execFileAsync = promisify(execFile);
 
@@ -85,15 +89,20 @@ export async function extractCompactAudioMp3(options: {
 
   try {
     if (options.mediaUrl) {
-      inputPath = resolveLocalMediaPath(options.mediaUrl);
-      if (!inputPath && (options.mediaUrl.startsWith('http://') || options.mediaUrl.startsWith('https://'))) {
-        const res = await fetch(options.mediaUrl);
-        if (!res.ok) throw new Error(`Failed to fetch media URL (${res.status})`);
-        const buf = Buffer.from(await res.arrayBuffer());
-        const tmpIn = path.join(downloadDir, `tmp_tr_in_${Date.now()}.bin`);
-        fs.writeFileSync(tmpIn, buf);
-        tempInputs.push(tmpIn);
-        inputPath = tmpIn;
+      if (options.mediaUrl.startsWith('data:')) {
+        inputPath = writeDataUrlToTempFile(options.mediaUrl, 'tmp_tr_data');
+        if (inputPath) tempInputs.push(inputPath);
+      } else {
+        inputPath = resolveLocalMediaPath(options.mediaUrl);
+        if (!inputPath && (options.mediaUrl.startsWith('http://') || options.mediaUrl.startsWith('https://'))) {
+          const res = await fetch(options.mediaUrl);
+          if (!res.ok) throw new Error(`Failed to fetch media URL (${res.status})`);
+          const buf = Buffer.from(await res.arrayBuffer());
+          const tmpIn = path.join(downloadDir, `tmp_tr_in_${Date.now()}.bin`);
+          fs.writeFileSync(tmpIn, buf);
+          tempInputs.push(tmpIn);
+          inputPath = tmpIn;
+        }
       }
     }
 

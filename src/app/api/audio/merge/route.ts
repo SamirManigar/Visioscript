@@ -6,6 +6,7 @@ import { promisify } from 'util';
 import { getFfmpegPath, resolveLocalMediaPath } from '@/lib/transcription';
 import {
   getWritableDownloadDir,
+  isVercelOrServerless,
   resolveOrDownloadMediaPath,
   uploadToVercelBlobIfConfigured,
 } from '@/lib/mediaStorage';
@@ -16,6 +17,7 @@ export const maxDuration = 120;
 
 export interface VoMergeItem {
   url: string;
+  dataUrl?: string;
   trimStart?: number;
   trimEnd?: number;
   pauseAfter?: number;
@@ -71,9 +73,12 @@ export async function POST(req: Request) {
 
     const resolved: Array<{ path: string; rawDur: number; item: VoMergeItem }> = [];
     for (const item of items) {
-      const localPath = await resolveOrDownloadMediaPath(item.url, resolveLocalMediaPath);
+      const localPath = await resolveOrDownloadMediaPath(item.url, resolveLocalMediaPath, item.dataUrl);
       if (!localPath || !fs.existsSync(localPath)) {
-        return NextResponse.json({ error: `Audio file not found: ${item.url}` }, { status: 404 });
+        return NextResponse.json(
+          { error: `Audio file unavailable across stateless server instances (${item.url}). Configure BLOB_READ_WRITE_TOKEN or keep VO clips under 3 MB.` },
+          { status: 404 }
+        );
       }
       const rawDur = await probeAudioDuration(ffmpeg, localPath);
       resolved.push({ path: localPath, rawDur, item });
@@ -181,9 +186,14 @@ export async function POST(req: Request) {
     }
 
     const duration = await probeAudioDuration(ffmpeg, outPath);
+    const outBuf = fs.readFileSync(outPath);
     let publicUrl = `/api/file?f=${outFilename}`;
-    const blobUrl = await uploadToVercelBlobIfConfigured(outFilename, fs.readFileSync(outPath), 'audio/mpeg');
-    if (blobUrl) publicUrl = blobUrl;
+    const blobUrl = await uploadToVercelBlobIfConfigured(outFilename, outBuf, 'audio/mpeg');
+    if (blobUrl) {
+      publicUrl = blobUrl;
+    } else if (isVercelOrServerless() && outBuf.length <= 3_400_000) {
+      publicUrl = `data:audio/mpeg;base64,${outBuf.toString('base64')}`;
+    }
 
     return NextResponse.json({
       success: true,

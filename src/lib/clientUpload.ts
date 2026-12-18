@@ -2,6 +2,15 @@
 
 const CHUNK_SIZE_BYTES = Math.floor(2.8 * 1024 * 1024); // 2.8 MB per request
 
+export function fileToDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error(`Failed to read ${file.name}`));
+    reader.readAsDataURL(file);
+  });
+}
+
 export async function uploadMediaFile(
   file: File,
   options: { localOnly?: boolean } = {}
@@ -19,6 +28,9 @@ export async function uploadMediaFile(
       throw new Error(errBody.error || errBody.details || `Upload failed (${res.status}) for ${file.name}`);
     }
     const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.error || data.details || `Upload failed (${res.status}) for ${file.name}`);
+    }
     return { url: data.url || data.localUrl, localUrl: data.localUrl || data.url };
   }
 

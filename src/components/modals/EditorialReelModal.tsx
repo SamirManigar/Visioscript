@@ -31,7 +31,7 @@ import {
   defaultReelTemplate,
 } from '@/core/stores/useTimelineStore';
 import { extractTimestampedFrames } from '@/core/utils/frameExtractor';
-import { uploadMediaFile } from '@/lib/clientUpload';
+import { fileToDataUrl, uploadMediaFile } from '@/lib/clientUpload';
 import {
   REEL_XFADE_SEC,
   fitClipsToTargetDuration,
@@ -49,6 +49,7 @@ interface LocalMediaClip {
   name: string;
   duration: number;
   serverUrl?: string;
+  dataUrl?: string;
   frames?: Array<{ time: number; dataUrl: string }>;
 }
 
@@ -56,6 +57,7 @@ interface InspectedVoPart {
   index: number;
   name: string;
   url: string;
+  dataUrl?: string;
   duration: number;
   trimStart: number;
   trimEnd: number;
@@ -259,8 +261,11 @@ function readMediaDuration(file: File, kind: 'video' | 'audio'): Promise<number>
     const el = document.createElement(kind);
     el.preload = 'metadata';
     const done = (dur: number) => {
-      URL.revokeObjectURL(url);
+      el.pause();
+      el.removeAttribute('src');
+      el.load();
       el.remove();
+      URL.revokeObjectURL(url);
       resolve(dur > 0 && isFinite(dur) ? dur : 5);
     };
     el.onloadedmetadata = () => done(el.duration);
@@ -387,9 +392,9 @@ export const EditorialReelModal: React.FC<EditorialReelModalProps> = ({ isOpen, 
     setIsProcessing(true);
 
     try {
-      // 1. Upload videos, VO clips, and BGM in parallel
+      // 1. Upload videos, VO clips, and BGM in parallel (+ small dataUrl fallbacks for stateless hosts)
       setStatusStep(`1/4 Uploading ${videoClips.length} video(s) & ${voiceClips.length} voiceover(s)...`);
-      const [uploadedVideos, uploadedVoUrls, rawBgmUrl] = await Promise.all([
+      const [uploadedVideos, uploadedVoEntries, rawBgmUrl, bgmSmallDataUrl] = await Promise.all([
         Promise.all(
           videoClips.map(async (c) => ({
             ...c,
@@ -397,10 +402,23 @@ export const EditorialReelModal: React.FC<EditorialReelModalProps> = ({ isOpen, 
           }))
         ),
         !useVideoAudio && voiceClips.length > 0
-          ? Promise.all(voiceClips.map(async (vc) => vc.serverUrl || (await uploadLocalFile(vc.file))))
-          : Promise.resolve([] as string[]),
+          ? Promise.all(
+              voiceClips.map(async (vc) => ({
+                url: vc.serverUrl || (await uploadLocalFile(vc.file)),
+                dataUrl:
+                  vc.dataUrl ||
+                  (vc.file.size <= 3_000_000 ? await fileToDataUrl(vc.file).catch(() => undefined) : undefined),
+              }))
+            )
+          : Promise.resolve([] as Array<{ url: string; dataUrl?: string }>),
         bgmFile ? uploadLocalFile(bgmFile.file) : Promise.resolve(null),
+        bgmFile && bgmFile.file.size <= 3_000_000
+          ? fileToDataUrl(bgmFile.file).catch(() => null)
+          : Promise.resolve(null),
       ]);
+
+      const uploadedVoUrls = uploadedVoEntries.map((v) => v.url);
+      const uploadedVoDataUrls = uploadedVoEntries.map((v) => v.dataUrl || null);
 
       // 2. Extract timestamped frames from EVERY uploaded video clip + normalize BGM
       setStatusStep(`2/4 Extracting frames from all ${uploadedVideos.length} video clips...`);
@@ -421,7 +439,11 @@ export const EditorialReelModal: React.FC<EditorialReelModalProps> = ({ isOpen, 
           ? fetch('/api/audio/inspect', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ action: 'normalize_bgm', bgmUrl: rawBgmUrl }),
+              body: JSON.stringify({
+                action: 'normalize_bgm',
+                bgmUrl: rawBgmUrl,
+                bgmDataUrl: bgmSmallDataUrl,
+              }),
             })
               .then((r) => (r.ok ? r.json() : null))
               .then((d) => d?.url || rawBgmUrl)
@@ -442,6 +464,7 @@ export const EditorialReelModal: React.FC<EditorialReelModalProps> = ({ isOpen, 
           body: JSON.stringify({
             action: 'inspect_vo',
             audioUrls: uploadedVoUrls,
+            audioDataUrls: uploadedVoDataUrls,
             provider: transcriptionProvider,
             language,
             romanize,
@@ -454,6 +477,7 @@ export const EditorialReelModal: React.FC<EditorialReelModalProps> = ({ isOpen, 
         const voInspectData = await voInspectRes.json();
         inspectedVoList = (voInspectData.parts || []).map((p: InspectedVoPart, idx: number) => ({
           ...p,
+          dataUrl: uploadedVoEntries[idx]?.dataUrl,
           name: voiceClips[idx]?.name || `VO #${idx + 1}`,
           pauseAfter: 0.35,
         }));
@@ -734,6 +758,7 @@ export const EditorialReelModal: React.FC<EditorialReelModalProps> = ({ isOpen, 
           body: JSON.stringify({
             voItems: plannedVo.map((v) => ({
               url: v.url,
+              dataUrl: v.dataUrl,
               trimStart: v.trimStart,
               trimEnd: v.trimEnd,
               pauseAfter: v.pauseAfter,
@@ -741,7 +766,10 @@ export const EditorialReelModal: React.FC<EditorialReelModalProps> = ({ isOpen, 
             leadSilence: 0.35,
           }),
         });
-        if (!mergeRes.ok) throw new Error('Failed to merge voiceover parts.');
+        if (!mergeRes.ok) {
+          const mErr = await mergeRes.json().catch(() => ({}));
+          throw new Error(mErr.error || 'Failed to merge voiceover parts.');
+        }
         const mergeData = await mergeRes.json();
         mergedVoUrl = mergeData.url;
         mergedVoDur = Number(mergeData.duration || 0);

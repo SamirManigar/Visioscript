@@ -36,15 +36,23 @@ export async function extractFramesFromVideo(
 
     return new Promise((resolve, reject) => {
         const video = document.createElement('video');
-        video.src = URL.createObjectURL(videoFile);
+        const objUrlRef = URL.createObjectURL(videoFile);
+        video.src = objUrlRef;
         video.muted = true;
         video.playsInline = true;
         video.preload = 'metadata';
 
+        const releaseVideo = () => {
+            video.pause();
+            video.removeAttribute('src');
+            video.load();
+            video.remove();
+            URL.revokeObjectURL(objUrlRef);
+        };
+
         // Timeout after 30 seconds
         const timeout = setTimeout(() => {
-            video.remove();
-            URL.revokeObjectURL(video.src);
+            releaseVideo();
             reject(new Error('Frame extraction timed out after 30 seconds'));
         }, 30000);
 
@@ -123,24 +131,21 @@ export async function extractFramesFromVideo(
                 }
 
                 clearTimeout(timeout);
-                video.remove();
-                URL.revokeObjectURL(video.src);
+                releaseVideo();
 
                 console.log(`✅ Successfully extracted ${frames.length} frames`);
                 resolve(frames);
 
             } catch (error) {
                 clearTimeout(timeout);
-                video.remove();
-                URL.revokeObjectURL(video.src);
+                releaseVideo();
                 reject(error);
             }
         };
 
         video.onerror = () => {
             clearTimeout(timeout);
-            video.remove();
-            URL.revokeObjectURL(video.src);
+            releaseVideo();
             reject(new Error('Failed to load video for frame extraction'));
         };
 
@@ -183,6 +188,9 @@ export async function extractTimestampedFrames(
         video.preload = 'metadata';
 
         const cleanup = () => {
+            video.pause();
+            video.removeAttribute('src');
+            video.load();
             video.remove();
             URL.revokeObjectURL(objUrl);
         };

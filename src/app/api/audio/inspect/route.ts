@@ -14,6 +14,7 @@ import {
 } from '@/lib/transcription';
 import {
   getWritableDownloadDir,
+  isVercelOrServerless,
   resolveOrDownloadMediaPath,
   uploadToVercelBlobIfConfigured,
 } from '@/lib/mediaStorage';
@@ -89,10 +90,15 @@ export async function POST(req: Request) {
     const downloadDir = getWritableDownloadDir();
 
     if (action === 'normalize_bgm') {
-      const { bgmUrl } = body;
-      const localBgm = await resolveOrDownloadMediaPath(bgmUrl, resolveLocalMediaPath);
+      const { bgmUrl, bgmDataUrl } = body;
+      const localBgm = await resolveOrDownloadMediaPath(bgmUrl, resolveLocalMediaPath, bgmDataUrl);
       if (!localBgm || !fs.existsSync(localBgm)) {
-        return NextResponse.json({ error: 'BGM file not found.' }, { status: 404 });
+        return NextResponse.json({
+          success: true,
+          url: bgmUrl || bgmDataUrl || null,
+          duration: 0,
+          skippedNormalization: true,
+        });
       }
 
       const outName = `bgm_norm_${Date.now()}_${Math.random().toString(36).slice(2, 6)}.mp3`;
@@ -115,9 +121,14 @@ export async function POST(req: Request) {
       ]);
 
       const info = await probeDurationAndSilence(ffmpeg, outPath);
+      const outBuf = fs.readFileSync(outPath);
       let publicUrl = `/api/file?f=${outName}`;
-      const blobUrl = await uploadToVercelBlobIfConfigured(outName, fs.readFileSync(outPath), 'audio/mpeg');
-      if (blobUrl) publicUrl = blobUrl;
+      const blobUrl = await uploadToVercelBlobIfConfigured(outName, outBuf, 'audio/mpeg');
+      if (blobUrl) {
+        publicUrl = blobUrl;
+      } else if (isVercelOrServerless() && outBuf.length <= 3_400_000) {
+        publicUrl = `data:audio/mpeg;base64,${outBuf.toString('base64')}`;
+      }
 
       return NextResponse.json({
         success: true,
@@ -129,12 +140,14 @@ export async function POST(req: Request) {
     // Default: inspect each voiceover clip individually (bounds + accurate transcript)
     const {
       audioUrls = [],
+      audioDataUrls = [],
       provider = 'hybrid',
       language = 'auto',
       romanize = true,
       instruction = '',
     }: {
       audioUrls: string[];
+      audioDataUrls?: Array<string | null>;
       provider?: string;
       language?: string;
       romanize?: boolean;
@@ -148,7 +161,8 @@ export async function POST(req: Request) {
     const parts = [];
     for (let i = 0; i < audioUrls.length; i++) {
       const url = audioUrls[i];
-      const localPath = await resolveOrDownloadMediaPath(url, resolveLocalMediaPath);
+      const fallbackData = Array.isArray(audioDataUrls) ? audioDataUrls[i] || undefined : undefined;
+      const localPath = await resolveOrDownloadMediaPath(url, resolveLocalMediaPath, fallbackData);
       if (!localPath || !fs.existsSync(localPath)) {
         parts.push({
           index: i,
@@ -166,7 +180,7 @@ export async function POST(req: Request) {
       let segments: CaptionSegment[] = [];
 
       try {
-        const mp3 = await extractCompactAudioMp3({ mediaUrl: url });
+        const mp3 = await extractCompactAudioMp3({ mediaUrl: localPath });
         if (provider === 'deepgram') {
           segments = await transcribeWithDeepgramWords(mp3, language);
         } else {

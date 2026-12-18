@@ -7,12 +7,12 @@ const TMP_DOWNLOAD_DIR = path.join(os.tmpdir(), 'visioscript-downloads');
 
 let cachedWritableDir: string | null = null;
 
-function isVercelOrServerless(): boolean {
+export function isVercelOrServerless(): boolean {
   return Boolean(
     process.env.VERCEL ||
-    process.env.VERCEL_ENV ||
-    process.env.AWS_LAMBDA_FUNCTION_NAME ||
-    process.env.NOW_REGION
+      process.env.VERCEL_ENV ||
+      process.env.AWS_LAMBDA_FUNCTION_NAME ||
+      process.env.NOW_REGION
   );
 }
 
@@ -60,14 +60,48 @@ export function findStoredDownloadFile(filename: string): string | null {
 }
 
 /**
- * Resolves a local `/api/file?f=...`, `/downloads/...`, `/audio/...` path OR downloads an `http(s)://` URL into writable storage.
+ * Decodes a base64 `data:...` URL to a temporary file inside writable storage.
+ */
+export function writeDataUrlToTempFile(dataUrl: string, prefix = 'tmp_data'): string | null {
+  const match = dataUrl.match(/^data:([^;]+);base64,(.+)$/i);
+  if (!match) return null;
+  const mime = match[1].toLowerCase();
+  const ext = mime.includes('mpeg') || mime.includes('mp3')
+    ? 'mp3'
+    : mime.includes('wav')
+      ? 'wav'
+      : mime.includes('mp4') || mime.includes('m4a')
+        ? 'mp4'
+        : mime.includes('ogg')
+          ? 'ogg'
+          : 'bin';
+  const outPath = path.join(
+    getWritableDownloadDir(),
+    `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}.${ext}`
+  );
+  fs.writeFileSync(outPath, Buffer.from(match[2], 'base64'));
+  return outPath;
+}
+
+/**
+ * Resolves a local `/api/file?f=...`, `/downloads/...`, `/audio/...`, `data:...` base64 URL,
+ * OR downloads an `http(s)://` URL into writable storage.
  */
 export async function resolveOrDownloadMediaPath(
   urlOrPath: string,
-  localFallbackResolver: (u: string) => string | null
+  localFallbackResolver: (u: string) => string | null,
+  fallbackDataUrl?: string
 ): Promise<string | null> {
-  const local = localFallbackResolver(urlOrPath);
+  if (urlOrPath && urlOrPath.startsWith('data:')) {
+    return writeDataUrlToTempFile(urlOrPath);
+  }
+
+  const local = urlOrPath ? localFallbackResolver(urlOrPath) : null;
   if (local && fs.existsSync(local)) return local;
+
+  if (fallbackDataUrl && fallbackDataUrl.startsWith('data:')) {
+    return writeDataUrlToTempFile(fallbackDataUrl);
+  }
 
   if (urlOrPath && (urlOrPath.startsWith('http://') || urlOrPath.startsWith('https://'))) {
     try {
@@ -78,7 +112,9 @@ export async function resolveOrDownloadMediaPath(
           ? 'wav'
           : urlClean.endsWith('.m4a')
             ? 'm4a'
-            : 'bin';
+            : urlClean.endsWith('.mp4')
+              ? 'mp4'
+              : 'bin';
       const tmpPath = path.join(
         getWritableDownloadDir(),
         `tmp_remote_${Date.now()}_${Math.random().toString(36).slice(2, 6)}.${ext}`
