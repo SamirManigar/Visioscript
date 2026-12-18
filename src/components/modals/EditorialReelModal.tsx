@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useRef } from 'react';
+import React, { useEffect, useState, useRef } from 'react';
 import {
   X,
   UploadCloud,
@@ -31,7 +31,11 @@ import {
   defaultReelTemplate,
 } from '@/core/stores/useTimelineStore';
 import { extractTimestampedFrames } from '@/core/utils/frameExtractor';
-import { fileToDataUrl, uploadMediaFile } from '@/lib/clientUpload';
+import {
+  fileToDataUrl,
+  isVercelBlobConfiguredClient,
+  uploadMediaFile,
+} from '@/lib/clientUpload';
 import {
   REEL_XFADE_SEC,
   fitClipsToTargetDuration,
@@ -330,6 +334,17 @@ export const EditorialReelModal: React.FC<EditorialReelModalProps> = ({ isOpen, 
   const [isProcessing, setIsProcessing] = useState(false);
   const [statusStep, setStatusStep] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [missingCloudBlob, setMissingCloudBlob] = useState(false);
+
+  useEffect(() => {
+    if (!isOpen || typeof window === 'undefined') return;
+    const isLocalHost =
+      window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
+    if (isLocalHost) return;
+    isVercelBlobConfiguredClient().then((ok) => {
+      if (!ok) setMissingCloudBlob(true);
+    });
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
@@ -1023,6 +1038,11 @@ export const EditorialReelModal: React.FC<EditorialReelModalProps> = ({ isOpen, 
           {errorMsg && (
             <div className="p-3 bg-red-500/10 border border-red-500/30 rounded-xl text-xs text-red-300">
               {errorMsg}
+            </div>
+          )}
+          {missingCloudBlob && (
+            <div className="p-3 bg-amber-500/10 border border-amber-400/35 rounded-xl text-xs text-amber-200">
+              Cloud media storage (<code className="font-mono">BLOB_READ_WRITE_TOKEN</code>) is not connected on this deployment yet — preview &amp; MP4 export of uploaded videos will 404 across serverless containers. In Vercel Dashboard, open <strong>Storage → Create → Blob</strong> and redeploy.
             </div>
           )}
 

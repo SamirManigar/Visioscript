@@ -6,6 +6,7 @@ import { promisify } from 'util';
 import {
   findStoredDownloadFile,
   getWritableDownloadDir,
+  isVercelOrServerless,
   uploadToVercelBlobIfConfigured,
   writeDataUrlToTempFile,
 } from '@/lib/mediaStorage';
@@ -504,10 +505,15 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
       const dropClipAudio = isEditorial ? Boolean(reelTemplate?.muteOriginalVideoAudio ?? hasExternalVoice) : false;
       const segmentDurations: number[] = [];
 
+      const missingClipUrls: string[] = [];
       for (let i = 0; i < clips.length; i++) {
         const clip = clips[i];
-        const clipLocalVideo = await resolveLocalMediaFile(clip.url || clip.localVideoUrl);
-        if (!clipLocalVideo) continue;
+        const clipSrc = clip.url || clip.localVideoUrl;
+        const clipLocalVideo = await resolveLocalMediaFile(clipSrc);
+        if (!clipLocalVideo) {
+          missingClipUrls.push(String(clipSrc || `clip#${i}`));
+          continue;
+        }
 
         const startSec = Math.max(0, Number(clip.start || 0));
         const endSec = Math.max(startSec + 0.5, Number(clip.end || startSec + 10));
@@ -614,7 +620,15 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
       }
 
       if (segmentPaths.length === 0) {
-        throw new Error('No valid video clips could be processed for export.');
+        const hasEphemeralPaths = missingClipUrls.some((u) => u.includes('/api/file?f='));
+        if (isVercelOrServerless() && !process.env.BLOB_READ_WRITE_TOKEN && hasEphemeralPaths) {
+          throw new Error(
+            'Export failed because Vercel Blob storage (BLOB_READ_WRITE_TOKEN) is not connected yet, so uploaded /api/file clips cannot be shared across serverless instances. Connect Storage → Blob in Vercel Dashboard and re-upload your clips.'
+          );
+        }
+        throw new Error(
+          `No valid video clips could be processed for export (missing: ${missingClipUrls.slice(0, 3).join(', ')}).`
+        );
       }
 
       const xfadeDur = 0.2;

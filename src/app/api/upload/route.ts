@@ -3,7 +3,11 @@ import { google } from 'googleapis';
 import fs from 'fs';
 import path from 'path';
 import { Readable } from 'stream';
-import { getWritableDownloadDir, uploadToVercelBlobIfConfigured } from '@/lib/mediaStorage';
+import {
+  getWritableDownloadDir,
+  isVercelOrServerless,
+  uploadToVercelBlobIfConfigured,
+} from '@/lib/mediaStorage';
 
 export async function POST(req: Request) {
   try {
@@ -87,6 +91,7 @@ export async function POST(req: Request) {
         url: localUrl,
         localUrl,
         source: 'local',
+        ephemeralWarning: isVercelOrServerless(),
         fileName: origNameRaw,
         size: buffer.length,
       });

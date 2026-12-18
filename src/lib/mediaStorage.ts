@@ -1,6 +1,7 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import { put } from '@vercel/blob';
 
 const PROJECT_DOWNLOAD_DIR = path.join(process.cwd(), 'public', 'downloads');
 const TMP_DOWNLOAD_DIR = path.join(os.tmpdir(), 'visioscript-downloads');
@@ -131,7 +132,7 @@ export async function resolveOrDownloadMediaPath(
 }
 
 /**
- * Optional zero-dependency Vercel Blob upload when `BLOB_READ_WRITE_TOKEN` is configured.
+ * Official Vercel Blob SDK upload when `BLOB_READ_WRITE_TOKEN` is configured.
  */
 export async function uploadToVercelBlobIfConfigured(
   fileName: string,
@@ -142,24 +143,15 @@ export async function uploadToVercelBlobIfConfigured(
   if (!token) return null;
 
   try {
-    const res = await fetch(`https://blob.vercel-storage.com/${encodeURIComponent(fileName)}`, {
-      method: 'PUT',
-      headers: {
-        authorization: `Bearer ${token}`,
-        'x-api-version': '7',
-        'content-type': contentType || 'application/octet-stream',
-        'x-content-type': contentType || 'application/octet-stream',
-      },
-      body: new Uint8Array(buffer),
+    const blob = await put(fileName, buffer, {
+      access: 'public',
+      contentType: contentType || 'application/octet-stream',
+      addRandomSuffix: false,
+      token,
     });
-    if (!res.ok) {
-      console.warn(`[mediaStorage] Vercel Blob upload returned ${res.status}`);
-      return null;
-    }
-    const data = (await res.json()) as { url?: string };
-    return data.url || null;
+    return blob.url || null;
   } catch (err) {
-    console.warn('[mediaStorage] Vercel Blob upload skipped:', err);
+    console.warn('[mediaStorage] @vercel/blob put() failed:', err);
     return null;
   }
 }
