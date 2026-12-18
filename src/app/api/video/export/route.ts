@@ -136,8 +136,25 @@ function buildAudioMixFilterParts(opts: {
   baseAudioIdx?: number;
   totalDuration: number;
   bgmVolume: number;
+  audioTrimStart?: number;
+  audioTrimEnd?: number | null;
+  bgmTrimStart?: number;
+  bgmTrimEnd?: number | null;
+  bgmHasCustomTrim?: boolean;
 }): { filterParts: string[]; mapAudio: string } {
-  const { voiceInputIdx, bgmInputIdx, hasBaseAudio, baseAudioIdx = 0, totalDuration, bgmVolume } = opts;
+  const {
+    voiceInputIdx,
+    bgmInputIdx,
+    hasBaseAudio,
+    baseAudioIdx = 0,
+    totalDuration,
+    bgmVolume,
+    audioTrimStart = 0,
+    audioTrimEnd = null,
+    bgmTrimStart = 0,
+    bgmTrimEnd = null,
+    bgmHasCustomTrim = false,
+  } = opts;
   const filterParts: string[] = [];
   let mapAudio = '';
   const bgmGain = Math.max(0.05, Math.min(0.85, Number(bgmVolume || 0.22) * 1.45));
@@ -149,12 +166,32 @@ function buildAudioMixFilterParts(opts: {
       ? `,afade=t=in:st=0:d=0.6,afade=t=out:st=${fadeOutStart.toFixed(2)}:d=1.6`
       : '';
 
+  const voTrimPrefix = (() => {
+    const s = Math.max(0, Number(audioTrimStart || 0));
+    const e = audioTrimEnd !== null && audioTrimEnd !== undefined && audioTrimEnd > s + 0.1 ? Number(audioTrimEnd) : null;
+    if (s > 0.01 && e !== null) return `atrim=start=${s.toFixed(3)}:end=${e.toFixed(3)},asetpts=PTS-STARTPTS,`;
+    if (s > 0.01) return `atrim=start=${s.toFixed(3)},asetpts=PTS-STARTPTS,`;
+    if (e !== null) return `atrim=end=${e.toFixed(3)},asetpts=PTS-STARTPTS,`;
+    return '';
+  })();
+
+  const bgmTrimLoopPrefix = (() => {
+    if (!bgmHasCustomTrim) return '';
+    const s = Math.max(0, Number(bgmTrimStart || 0));
+    const e = bgmTrimEnd !== null && bgmTrimEnd !== undefined && bgmTrimEnd > s + 0.1 ? Number(bgmTrimEnd) : null;
+    if (e !== null) {
+      const sliceSamples = Math.max(4800, Math.round((e - s) * 48000));
+      return `atrim=start=${s.toFixed(3)}:end=${e.toFixed(3)},asetpts=PTS-STARTPTS,aloop=loop=-1:size=${sliceSamples}:start=0,`;
+    }
+    return `atrim=start=${s.toFixed(3)},asetpts=PTS-STARTPTS,aloop=loop=-1:size=2880000:start=0,`;
+  })();
+
   if (voiceInputIdx >= 0 && bgmInputIdx >= 0) {
     filterParts.push(
-      `[${voiceInputIdx}:a]aresample=48000,aformat=channel_layouts=stereo,highpass=f=85,acompressor=threshold=-18dB:ratio=3:attack=10:release=120:makeup=2,loudnorm=I=-15:TP=-1.5:LRA=7${durPad},asplit[vo_mix][vo_sc]`
+      `[${voiceInputIdx}:a]${voTrimPrefix}aresample=48000,aformat=channel_layouts=stereo,highpass=f=85,acompressor=threshold=-18dB:ratio=3:attack=10:release=120:makeup=2,loudnorm=I=-15:TP=-1.5:LRA=7${durPad},asplit[vo_mix][vo_sc]`
     );
     filterParts.push(
-      `[${bgmInputIdx}:a]aresample=48000,aformat=channel_layouts=stereo,highpass=f=45${durTrim},loudnorm=I=-18:TP=-2.0:LRA=9,volume=${bgmGain.toFixed(3)}${bgmFade}[bgm_pre]`
+      `[${bgmInputIdx}:a]aresample=48000,aformat=channel_layouts=stereo,${bgmTrimLoopPrefix}highpass=f=45${durTrim},loudnorm=I=-18:TP=-2.0:LRA=9,volume=${bgmGain.toFixed(3)}${bgmFade}[bgm_pre]`
     );
     filterParts.push(
       `[bgm_pre][vo_sc]sidechaincompress=threshold=0.03:ratio=4:attack=60:release=420[bgm_duck]`
@@ -165,19 +202,19 @@ function buildAudioMixFilterParts(opts: {
     mapAudio = '[a]';
   } else if (voiceInputIdx >= 0) {
     filterParts.push(
-      `[${voiceInputIdx}:a]aresample=48000,aformat=channel_layouts=stereo,highpass=f=85,acompressor=threshold=-18dB:ratio=3:attack=10:release=120:makeup=2,loudnorm=I=-15:TP=-1.5:LRA=7${durPad},alimiter=limit=0.95:level=false[a]`
+      `[${voiceInputIdx}:a]${voTrimPrefix}aresample=48000,aformat=channel_layouts=stereo,highpass=f=85,acompressor=threshold=-18dB:ratio=3:attack=10:release=120:makeup=2,loudnorm=I=-15:TP=-1.5:LRA=7${durPad},alimiter=limit=0.95:level=false[a]`
     );
     mapAudio = '[a]';
   } else if (bgmInputIdx >= 0) {
     if (hasBaseAudio) {
       filterParts.push(
-        `[${bgmInputIdx}:a]aresample=48000,aformat=channel_layouts=stereo,highpass=f=45${durTrim},loudnorm=I=-18:TP=-2.0:LRA=9,volume=${bgmGain.toFixed(3)}[bgm]`
+        `[${bgmInputIdx}:a]aresample=48000,aformat=channel_layouts=stereo,${bgmTrimLoopPrefix}highpass=f=45${durTrim},loudnorm=I=-18:TP=-2.0:LRA=9,volume=${bgmGain.toFixed(3)}[bgm]`
       );
       filterParts.push(`[${baseAudioIdx}:a][bgm]amix=inputs=2:normalize=0:duration=first,alimiter=limit=0.95:level=false[a]`);
       mapAudio = '[a]';
     } else {
       filterParts.push(
-        `[${bgmInputIdx}:a]aresample=48000,aformat=channel_layouts=stereo,highpass=f=45${durTrim},loudnorm=I=-16:TP=-1.5:LRA=9,volume=${Math.max(0.25, bgmGain).toFixed(3)}[a]`
+        `[${bgmInputIdx}:a]aresample=48000,aformat=channel_layouts=stereo,${bgmTrimLoopPrefix}highpass=f=45${durTrim},loudnorm=I=-16:TP=-1.5:LRA=9,volume=${Math.max(0.25, bgmGain).toFixed(3)}[a]`
       );
       mapAudio = '[a]';
     }
@@ -469,10 +506,14 @@ export async function POST(req: Request) {
       clips,
       videoUrl,
       audioUrl,
+      audioTrimStart = 0,
+      audioTrimEnd = null,
       captions = [],
       defaultCaptionStyle,
       reelTemplate,
       bgmUrl = '/audio/bgm-viral.wav',
+      bgmTrimStart = 0,
+      bgmTrimEnd = null,
       bgmVolume = 0.15,
       aspectRatio = '16:9',
       resolution = '1080p',
@@ -481,6 +522,8 @@ export async function POST(req: Request) {
       enableAntiCopyright = true,
       name = 'visioscript_export',
     } = body;
+    const bgmHasCustomTrim =
+      Number(bgmTrimStart || 0) > 0.05 || (bgmTrimEnd !== null && bgmTrimEnd !== undefined);
 
     const ffmpeg = getFfmpegBinary();
     if (!fs.existsSync(ffmpeg)) {
@@ -733,7 +776,11 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
           voiceInputIdx = nextIdx++;
         }
         if (hasBgm && localBgm) {
-          singlePassArgs.push('-stream_loop', '-1', '-i', localBgm);
+          if (bgmHasCustomTrim) {
+            singlePassArgs.push('-i', localBgm);
+          } else {
+            singlePassArgs.push('-stream_loop', '-1', '-i', localBgm);
+          }
           bgmInputIdx = nextIdx++;
         }
 
@@ -741,12 +788,14 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         const swsFlag = serverless ? ':flags=fast_bilinear' : '';
 
         for (const entry of validEntries) {
-          let chain = `[${entry.idx}:v]fps=${fps},trim=duration=${entry.clipDur.toFixed(3)},setpts=PTS-STARTPTS`;
+          // NOTE: fps=${fps} + settb=1/${fps * 1000} MUST follow setpts=PTS-STARTPTS
+          // so FFmpeg 7 xfade sees a guaranteed constant frame rate (never 1/0) and matching timebases!
+          let chain = `[${entry.idx}:v]trim=duration=${entry.clipDur.toFixed(3)},setpts=PTS-STARTPTS,fps=${fps}`;
           if (isVertical) {
             if (entry.idx === 0 && !serverless) {
               const zW = Math.round(targetW * 1.11);
               const zH = Math.round(targetH * 1.11);
-              chain += `,scale=${zW}:${zH}:force_original_aspect_ratio=increase${swsFlag},crop=${zW}:${zH},zoompan=z='min(1.07,1+0.001*on)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s=${targetW}x${targetH}:fps=${fps},setsar=1,fps=${fps},trim=duration=${entry.clipDur.toFixed(3)},setpts=PTS-STARTPTS,eq=contrast=1.05:saturation=1.07:brightness=-0.01`;
+              chain += `,scale=${zW}:${zH}:force_original_aspect_ratio=increase${swsFlag},crop=${zW}:${zH},zoompan=z='min(1.07,1+0.001*on)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s=${targetW}x${targetH}:fps=${fps},setsar=1,trim=duration=${entry.clipDur.toFixed(3)},setpts=PTS-STARTPTS,fps=${fps},eq=contrast=1.05:saturation=1.07:brightness=-0.01`;
             } else {
               chain += `,scale=${targetW}:${targetH}:force_original_aspect_ratio=increase${swsFlag},crop=${targetW}:${targetH},setsar=1,eq=contrast=1.05:saturation=1.07:brightness=-0.01`;
             }
@@ -754,6 +803,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             chain += `,scale=${targetW}:${targetH}:force_original_aspect_ratio=decrease${swsFlag},pad=${targetW}:${targetH}:(ow-iw)/2:(oh-ih)/2:black,setsar=1`;
             if (enableAntiCopyright) chain += `,eq=contrast=1.04:brightness=0.01:saturation=1.06`;
           }
+          chain += `,settb=1/${fps * 1000},format=yuv420p`;
           filterParts.push(`${chain}[v${entry.idx}]`);
         }
 
@@ -773,8 +823,8 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 
         const postSteps: string[] = [];
         if (reelTemplate?.outroEnabled && outroDur > 0) {
-          postSteps.push(`tpad=stop_mode=clone:stop_duration=${outroDur.toFixed(2)}`);
-          postSteps.push(`trim=duration=${totalDuration.toFixed(2)}`);
+          postSteps.push(`fps=${fps},tpad=stop_mode=clone:stop_duration=${outroDur.toFixed(2)}`);
+          postSteps.push(`trim=duration=${totalDuration.toFixed(2)},setpts=PTS-STARTPTS`);
           postSteps.push(
             `boxblur=enable='gte(t,${outroStart.toFixed(2)})':luma_radius=16:luma_power=1:chroma_radius=16:chroma_power=1`
           );
@@ -795,6 +845,11 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
           hasBaseAudio: false,
           totalDuration,
           bgmVolume,
+          audioTrimStart,
+          audioTrimEnd,
+          bgmTrimStart,
+          bgmTrimEnd,
+          bgmHasCustomTrim,
         });
         filterParts.push(...audioParts);
 
@@ -952,7 +1007,11 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
           voiceInputIdx = nextIdx++;
         }
         if (hasBgm && localBgm) {
-          finalArgs.push('-stream_loop', '-1', '-i', localBgm);
+          if (bgmHasCustomTrim) {
+            finalArgs.push('-i', localBgm);
+          } else {
+            finalArgs.push('-stream_loop', '-1', '-i', localBgm);
+          }
           bgmInputIdx = nextIdx++;
         }
 
@@ -970,6 +1029,11 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
           baseAudioIdx: 0,
           totalDuration,
           bgmVolume,
+          audioTrimStart,
+          audioTrimEnd,
+          bgmTrimStart,
+          bgmTrimEnd,
+          bgmHasCustomTrim,
         });
         filterParts.push(...audioParts);
 
@@ -1059,40 +1123,30 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         narrIndex = 1;
       }
       if (hasBgmAudio && localBgm) {
-        ffmpegArgs.push('-stream_loop', '-1', '-i', localBgm);
+        if (bgmHasCustomTrim) {
+          ffmpegArgs.push('-i', localBgm);
+        } else {
+          ffmpegArgs.push('-stream_loop', '-1', '-i', localBgm);
+        }
         bgmIndex = hasNarrAudio ? 2 : 1;
       }
 
-      const filterParts: string[] = [`[0:v]${vfBase}[v]`];
-      let mapAudio = '';
+      const keepVideoAudio = hasVideoAudio && !(isEditorial && reelTemplate?.muteOriginalVideoAudio);
+      const { filterParts: audioParts, mapAudio } = buildAudioMixFilterParts({
+        voiceInputIdx: narrIndex,
+        bgmInputIdx: bgmIndex,
+        hasBaseAudio: keepVideoAudio,
+        baseAudioIdx: 0,
+        totalDuration,
+        bgmVolume,
+        audioTrimStart,
+        audioTrimEnd,
+        bgmTrimStart,
+        bgmTrimEnd,
+        bgmHasCustomTrim,
+      });
 
-      if (hasNarrAudio && hasBgmAudio) {
-        const bgmGain = Math.max(0.05, Math.min(0.85, Number(bgmVolume || 0.22) * 1.45));
-        const padFilter = totalDuration > 0 ? `,apad=whole_dur=${totalDuration.toFixed(2)}` : '';
-        const trimFilter = totalDuration > 0 ? `,atrim=0:${totalDuration.toFixed(2)}` : '';
-        filterParts.push(
-          `[${narrIndex}:a]aresample=48000,aformat=channel_layouts=stereo,highpass=f=85,acompressor=threshold=-18dB:ratio=3:attack=10:release=120:makeup=2,loudnorm=I=-15:TP=-1.5:LRA=7${padFilter},asplit[vo_mix][vo_sc]`
-        );
-        filterParts.push(
-          `[${bgmIndex}:a]aresample=48000,aformat=channel_layouts=stereo,highpass=f=45${trimFilter},loudnorm=I=-18:TP=-2.0:LRA=9,volume=${bgmGain.toFixed(3)}[bgm_pre]`
-        );
-        filterParts.push(`[bgm_pre][vo_sc]sidechaincompress=threshold=0.03:ratio=4:attack=60:release=420[bgm_duck]`);
-        filterParts.push(`[vo_mix][bgm_duck]amix=inputs=2:normalize=0:duration=first,alimiter=limit=0.95:level=false[a]`);
-        mapAudio = '[a]';
-      } else if (hasNarrAudio) {
-        mapAudio = `${narrIndex}:a`;
-      } else if (hasBgmAudio) {
-        if (hasVideoAudio && !(isEditorial && reelTemplate?.muteOriginalVideoAudio)) {
-          filterParts.push(`[${bgmIndex}:a]volume=${bgmVolume}[bgm]`);
-          filterParts.push(`[0:a][bgm]amix=inputs=2:duration=first[a]`);
-          mapAudio = '[a]';
-        } else {
-          filterParts.push(`[${bgmIndex}:a]volume=${bgmVolume}[a]`);
-          mapAudio = '[a]';
-        }
-      } else if (hasVideoAudio) {
-        mapAudio = '0:a';
-      }
+      const filterParts: string[] = [`[0:v]${vfBase}[v]`, ...audioParts];
 
       ffmpegArgs.push('-filter_complex', filterParts.join(';'));
       ffmpegArgs.push('-map', '[v]');

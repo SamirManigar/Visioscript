@@ -54,7 +54,11 @@ export const SyncedAudioPlayer = () => {
   const {
     audioUrl,
     audioDuration,
+    audioTrimStart,
+    audioTrimEnd,
     bgmUrl,
+    bgmTrimStart,
+    bgmTrimEnd,
     bgmVolume,
     captions,
     currentTime,
@@ -67,11 +71,17 @@ export const SyncedAudioPlayer = () => {
   const voFallbackMode = !!audioUrl && voFallbackUrl === audioUrl;
   const bgmFallbackMode = !!bgmUrl && bgmFallbackUrl === bgmUrl;
 
+  const effectiveVoStart = Math.max(0, audioTrimStart || 0);
+  const effectiveVoSpan =
+    audioDuration && audioDuration > 0
+      ? Math.max(0.2, (audioTrimEnd && audioTrimEnd > effectiveVoStart ? audioTrimEnd : audioDuration) - effectiveVoStart)
+      : 999;
+
   const isVoiceActiveNow =
     !!audioUrl &&
     (captions.length > 0
       ? captions.some((c) => currentTime >= c.start - 0.15 && currentTime <= c.end + 0.25)
-      : currentTime <= (audioDuration || 999));
+      : currentTime <= effectiveVoSpan);
 
   const computeGains = useCallback(
     (voiceActive: boolean) => {
@@ -132,11 +142,18 @@ export const SyncedAudioPlayer = () => {
       stopWebAudioNodes();
 
       const st = useTimelineStore.getState();
+      const voStart = Math.max(0, st.audioTrimStart || 0);
+      const voRawEnd =
+        st.audioTrimEnd && st.audioTrimEnd > voStart + 0.1
+          ? st.audioTrimEnd
+          : st.audioDuration || voBufferRef.current?.duration || 999;
+      const voSpan = Math.max(0.2, voRawEnd - voStart);
+
       const voiceActive =
         !!st.audioUrl &&
         (st.captions.length > 0
           ? st.captions.some((c) => timelineTime >= c.start - 0.15 && timelineTime <= c.end + 0.25)
-          : timelineTime <= (st.audioDuration || 999));
+          : timelineTime <= voSpan);
       const { voGain, bgmGain } = computeGains(voiceActive);
 
       if (!voGainRef.current) {
@@ -155,12 +172,14 @@ export const SyncedAudioPlayer = () => {
 
       if (voBufferRef.current && st.audioUrl && !voFallbackMode) {
         const buf = voBufferRef.current;
-        if (timelineTime < buf.duration - 0.03) {
+        const clampedEnd = Math.min(buf.duration, voRawEnd);
+        const remaining = clampedEnd - (voStart + timelineTime);
+        if (remaining > 0.03) {
           const src = ctx.createBufferSource();
           src.buffer = buf;
           src.playbackRate.value = rate;
           src.connect(voGainRef.current);
-          src.start(0, Math.max(0, timelineTime));
+          src.start(0, Math.max(0, voStart + timelineTime), remaining);
           voSourceRef.current = src;
         }
       }
@@ -168,12 +187,20 @@ export const SyncedAudioPlayer = () => {
       if (bgmBufferRef.current && st.bgmUrl && !bgmFallbackMode) {
         const buf = bgmBufferRef.current;
         if (buf.duration > 0.1) {
+          const bStart = Math.max(0, Math.min(buf.duration - 0.2, st.bgmTrimStart || 0));
+          const bEnd =
+            st.bgmTrimEnd && st.bgmTrimEnd > bStart + 0.2
+              ? Math.min(buf.duration, st.bgmTrimEnd)
+              : buf.duration;
+          const bSpan = Math.max(0.2, bEnd - bStart);
           const src = ctx.createBufferSource();
           src.buffer = buf;
           src.loop = true;
+          src.loopStart = bStart;
+          src.loopEnd = bEnd;
           src.playbackRate.value = rate;
           src.connect(bgmGainRef.current);
-          src.start(0, Math.max(0, timelineTime % buf.duration));
+          src.start(0, bStart + (timelineTime % bSpan));
           bgmSourceRef.current = src;
         }
       }
@@ -271,6 +298,7 @@ export const SyncedAudioPlayer = () => {
       .then((buf) => {
         if (cancelled) return;
         bgmBufferRef.current = buf;
+        useTimelineStore.getState().setBgmDuration(Number(buf.duration.toFixed(2)));
         setBgmFallbackUrl(null);
         const st = useTimelineStore.getState();
         if (st.isPlaying) {
@@ -320,21 +348,33 @@ export const SyncedAudioPlayer = () => {
     }
   }, [volume, isMuted, bgmVolume, isVoiceActiveNow, playbackSpeed, computeGains]);
 
+  // Restart WebAudio when VO/BGM trim points change during playback
+  useEffect(() => {
+    if (isPlaying && isEnginePlayingRef.current) {
+      startWebAudioAt(useTimelineStore.getState().currentTime);
+    }
+  }, [audioTrimStart, audioTrimEnd, bgmTrimStart, bgmTrimEnd, isPlaying, startWebAudioAt]);
+
   // Play / Pause transitions
   useEffect(() => {
     if (isPlaying) {
-      const t = useTimelineStore.getState().currentTime;
+      const st = useTimelineStore.getState();
+      const t = st.currentTime;
       if (!isEnginePlayingRef.current) {
         startWebAudioAt(t);
       }
       if (voFallbackMode && voFallbackElRef.current && audioUrl) {
         const el = voFallbackElRef.current;
-        if (el.readyState >= 1) el.currentTime = t;
+        const vStart = Math.max(0, st.audioTrimStart || 0);
+        if (el.readyState >= 1) el.currentTime = vStart + t;
         el.play().catch(() => {});
       }
       if (bgmFallbackMode && bgmFallbackElRef.current && bgmUrl) {
         const el = bgmFallbackElRef.current;
-        if (el.readyState >= 1 && el.duration > 0) el.currentTime = t % el.duration;
+        const bStart = Math.max(0, st.bgmTrimStart || 0);
+        const bEnd = st.bgmTrimEnd && st.bgmTrimEnd > bStart + 0.2 ? st.bgmTrimEnd : el.duration || st.bgmDuration || 30;
+        const bSpan = Math.max(0.2, bEnd - bStart);
+        if (el.readyState >= 1 && el.duration > 0) el.currentTime = bStart + (t % bSpan);
         el.play().catch(() => {});
       }
     } else {

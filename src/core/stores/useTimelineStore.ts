@@ -119,7 +119,12 @@ export interface TimelineSnapshot {
   generatedScript: string;
   audioUrl: string | null;
   audioDuration: number | null;
+  audioTrimStart: number;
+  audioTrimEnd: number | null;
   bgmUrl: string | null;
+  bgmDuration: number | null;
+  bgmTrimStart: number;
+  bgmTrimEnd: number | null;
   bgmVolume: number;
   reelTemplate: ReelTemplateConfig;
   defaultCaptionStyle: CaptionStyle;
@@ -137,7 +142,12 @@ export interface Project {
   captions: Caption[];
   audioUrl: string | null;
   audioDuration: number | null;
+  audioTrimStart?: number;
+  audioTrimEnd?: number | null;
   bgmUrl?: string | null;
+  bgmDuration?: number | null;
+  bgmTrimStart?: number;
+  bgmTrimEnd?: number | null;
   bgmVolume?: number;
   enableAntiCopyright?: boolean;
   aspectRatio?: '16:9' | '9:16';
@@ -186,7 +196,12 @@ interface TimelineState extends Project {
 
   // Actions
   clips: TimelineClip[];
+  audioTrimStart: number;
+  audioTrimEnd: number | null;
   bgmUrl: string | null;
+  bgmDuration: number | null;
+  bgmTrimStart: number;
+  bgmTrimEnd: number | null;
   bgmVolume: number;
   enableAntiCopyright: boolean;
   aspectRatio: '16:9' | '9:16';
@@ -200,6 +215,9 @@ interface TimelineState extends Project {
   addClipToTimeline: (asset: { url: string; name: string; duration?: number; thumbnail?: string }, insertAtIndex?: number) => void;
   alignClipsToVoiceover: () => boolean;
   setBgmUrl: (url: string | null) => void;
+  setBgmDuration: (duration: number | null) => void;
+  setAudioTrim: (start: number, end: number | null, skipHistory?: boolean) => void;
+  setBgmTrim: (start: number, end: number | null, skipHistory?: boolean) => void;
   setBgmVolume: (volume: number) => void;
   setEnableAntiCopyright: (enabled: boolean) => void;
   setAspectRatio: (aspectRatio: '16:9' | '9:16') => void;
@@ -310,6 +328,11 @@ const initialState = {
   generatedScript: '',
   audioUrl: null,
   audioDuration: null,
+  audioTrimStart: 0,
+  audioTrimEnd: null as number | null,
+  bgmDuration: null as number | null,
+  bgmTrimStart: 0,
+  bgmTrimEnd: null as number | null,
   captions: [],
   voiceSettings: defaultVoiceSettings,
   defaultCaptionStyle: defaultCaptionStyle,
@@ -345,7 +368,12 @@ function takeSnapshot(state: TimelineState): TimelineSnapshot {
     generatedScript: state.generatedScript,
     audioUrl: state.audioUrl,
     audioDuration: state.audioDuration,
+    audioTrimStart: state.audioTrimStart ?? 0,
+    audioTrimEnd: state.audioTrimEnd ?? null,
     bgmUrl: state.bgmUrl,
+    bgmDuration: state.bgmDuration ?? null,
+    bgmTrimStart: state.bgmTrimStart ?? 0,
+    bgmTrimEnd: state.bgmTrimEnd ?? null,
     bgmVolume: state.bgmVolume,
     reelTemplate: {
       ...state.reelTemplate,
@@ -639,12 +667,19 @@ export const useTimelineStore = create<TimelineState>((set, get) => ({
 
   alignClipsToVoiceover: () => {
     const state = get();
-    if (!state.audioDuration || state.audioDuration <= 0.5 || state.clips.length === 0) {
+    const rawVo = state.audioDuration || 0;
+    const voStart = Math.max(0, state.audioTrimStart || 0);
+    const voEnd =
+      state.audioTrimEnd && state.audioTrimEnd > voStart + 0.1
+        ? state.audioTrimEnd
+        : rawVo;
+    const targetVoDur = Math.max(0, voEnd - voStart);
+    if (targetVoDur <= 0.5 || state.clips.length === 0) {
       return false;
     }
     state.pushHistory();
     const xfade = state.reelTemplate.enabled ? REEL_XFADE_SEC : 0;
-    const fitted = fitClipsToTargetDuration(state.clips, state.audioDuration, xfade).map((c, i) => ({
+    const fitted = fitClipsToTargetDuration(state.clips, targetVoDur, xfade).map((c, i) => ({
       ...c,
       rank: i + 1,
     }));
@@ -660,7 +695,51 @@ export const useTimelineStore = create<TimelineState>((set, get) => ({
 
   setBgmUrl: (bgmUrl) => {
     get().pushHistory();
-    set({ bgmUrl, hasUnsavedChanges: true });
+    set({
+      bgmUrl,
+      bgmDuration: bgmUrl === get().bgmUrl ? get().bgmDuration : null,
+      bgmTrimStart: 0,
+      bgmTrimEnd: null,
+      hasUnsavedChanges: true,
+    });
+  },
+  setBgmDuration: (bgmDuration) =>
+    set((state) => ({
+      bgmDuration,
+      bgmTrimEnd:
+        state.bgmTrimEnd && bgmDuration && state.bgmTrimEnd > bgmDuration
+          ? bgmDuration
+          : state.bgmTrimEnd,
+    })),
+  setAudioTrim: (start, end, skipHistory = false) => {
+    if (!skipHistory) get().pushHistory();
+    const state = get();
+    const maxDur = state.audioDuration && state.audioDuration > 0 ? state.audioDuration : Infinity;
+    const safeStart = Number(Math.max(0, Math.min(maxDur - 0.2, start)).toFixed(2));
+    const safeEnd =
+      end !== null && end !== undefined
+        ? Number(Math.max(safeStart + 0.2, Math.min(maxDur, end)).toFixed(2))
+        : null;
+    set({
+      audioTrimStart: safeStart,
+      audioTrimEnd: safeEnd,
+      hasUnsavedChanges: true,
+    });
+  },
+  setBgmTrim: (start, end, skipHistory = false) => {
+    if (!skipHistory) get().pushHistory();
+    const state = get();
+    const maxDur = state.bgmDuration && state.bgmDuration > 0 ? state.bgmDuration : Infinity;
+    const safeStart = Number(Math.max(0, Math.min(maxDur - 0.2, start)).toFixed(2));
+    const safeEnd =
+      end !== null && end !== undefined
+        ? Number(Math.max(safeStart + 0.2, Math.min(maxDur, end)).toFixed(2))
+        : null;
+    set({
+      bgmTrimStart: safeStart,
+      bgmTrimEnd: safeEnd,
+      hasUnsavedChanges: true,
+    });
   },
   setBgmVolume: (bgmVolume) => set({ bgmVolume, hasUnsavedChanges: true }),
   setEnableAntiCopyright: (enableAntiCopyright) => set({ enableAntiCopyright, hasUnsavedChanges: true }),
@@ -891,6 +970,8 @@ export const useTimelineStore = create<TimelineState>((set, get) => ({
     set({
       audioUrl: url,
       audioDuration: duration,
+      audioTrimStart: 0,
+      audioTrimEnd: duration && duration > 0 ? Number(duration.toFixed(2)) : null,
       hasUnsavedChanges: true,
     });
   },
@@ -900,6 +981,8 @@ export const useTimelineStore = create<TimelineState>((set, get) => ({
     set({
       audioUrl: null,
       audioDuration: null,
+      audioTrimStart: 0,
+      audioTrimEnd: null,
       hasUnsavedChanges: true,
     });
   },
@@ -1059,7 +1142,12 @@ export const useTimelineStore = create<TimelineState>((set, get) => ({
       captions: state.captions,
       audioUrl: state.audioUrl,
       audioDuration: state.audioDuration,
+      audioTrimStart: state.audioTrimStart,
+      audioTrimEnd: state.audioTrimEnd,
       bgmUrl: state.bgmUrl,
+      bgmDuration: state.bgmDuration,
+      bgmTrimStart: state.bgmTrimStart,
+      bgmTrimEnd: state.bgmTrimEnd,
       bgmVolume: state.bgmVolume,
       enableAntiCopyright: state.enableAntiCopyright,
       aspectRatio: state.aspectRatio,
@@ -1126,6 +1214,11 @@ export const useTimelineStore = create<TimelineState>((set, get) => ({
         duration: computedDuration,
         mediaLibrary: project.mediaLibrary || [],
         audioDuration: project.audioDuration || null,
+        audioTrimStart: project.audioTrimStart ?? 0,
+        audioTrimEnd: project.audioTrimEnd ?? (project.audioDuration || null),
+        bgmDuration: project.bgmDuration ?? null,
+        bgmTrimStart: project.bgmTrimStart ?? 0,
+        bgmTrimEnd: project.bgmTrimEnd ?? null,
         isPlaying: false,
         currentTime: 0,
         fps: 30,

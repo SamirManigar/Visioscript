@@ -107,8 +107,15 @@ export const ToolPanel = ({
     clearAudio,
     audioUrl,
     audioDuration,
+    audioTrimStart,
+    audioTrimEnd,
+    setAudioTrim,
     bgmUrl,
     setBgmUrl,
+    bgmDuration,
+    bgmTrimStart,
+    bgmTrimEnd,
+    setBgmTrim,
     bgmVolume,
     setBgmVolume,
     volume,
@@ -341,10 +348,17 @@ export const ToolPanel = ({
         <VoiceAudioMixerPanel
           audioUrl={audioUrl}
           audioDuration={audioDuration}
+          audioTrimStart={audioTrimStart}
+          audioTrimEnd={audioTrimEnd}
+          setAudioTrim={setAudioTrim}
           setAudio={setAudio}
           clearAudio={clearAudio}
           bgmUrl={bgmUrl}
           setBgmUrl={setBgmUrl}
+          bgmDuration={bgmDuration}
+          bgmTrimStart={bgmTrimStart}
+          bgmTrimEnd={bgmTrimEnd}
+          setBgmTrim={setBgmTrim}
           bgmVolume={bgmVolume}
           setBgmVolume={setBgmVolume}
           volume={volume}
@@ -1160,14 +1174,128 @@ const CaptionTabsPanel = ({
   );
 };
 
+// ========== REUSABLE AUDIO TRIM CONTROLS ==========
+const AudioTrimControls = ({
+  label,
+  totalDuration,
+  trimStart,
+  trimEnd,
+  accentClass = 'emerald',
+  onChange,
+}: {
+  label: string;
+  totalDuration: number | null;
+  trimStart: number;
+  trimEnd: number | null;
+  accentClass?: 'emerald' | 'amber';
+  onChange: (start: number, end: number | null, skipHistory?: boolean) => void;
+}) => {
+  const maxDur = totalDuration && totalDuration > 0.4 ? Number(totalDuration.toFixed(2)) : 60;
+  const startVal = Math.max(0, Math.min(maxDur - 0.2, trimStart || 0));
+  const endVal = trimEnd && trimEnd > startVal + 0.2 ? Math.min(maxDur, trimEnd) : maxDur;
+  const span = Math.max(0.2, endVal - startVal);
+  const isTrimmed = startVal > 0.05 || (totalDuration ? endVal < maxDur - 0.05 : trimEnd !== null);
+  const accentText = accentClass === 'amber' ? 'text-amber-300' : 'text-emerald-300';
+  const sliderAccent = accentClass === 'amber' ? 'accent-amber-400' : 'accent-emerald-400';
+
+  return (
+    <div className="bg-black/30 border border-white/[0.08] rounded-xl p-2.5 space-y-2">
+      <div className="flex items-center justify-between text-[10px]">
+        <span className="font-bold text-gray-300 flex items-center gap-1">
+          <Scissors className="w-3 h-3 text-gray-400" />
+          {label} Trim
+        </span>
+        <div className="flex items-center gap-1.5">
+          <span className={`font-mono font-bold ${accentText}`}>
+            {startVal.toFixed(1)}s–{endVal.toFixed(1)}s ({span.toFixed(1)}s)
+          </span>
+          {isTrimmed && (
+            <button
+              type="button"
+              onClick={() => onChange(0, totalDuration ? maxDur : null)}
+              className="px-1.5 py-0.5 rounded bg-white/5 hover:bg-white/15 text-[9px] text-gray-300 font-semibold"
+              title="Reset trim to full audio"
+            >
+              Reset
+            </button>
+          )}
+        </div>
+      </div>
+
+      <div className="space-y-1.5">
+        <div className="flex items-center gap-2">
+          <span className="text-[10px] text-gray-400 w-7">In</span>
+          <button
+            type="button"
+            onClick={() => onChange(Math.max(0, startVal - 0.2), endVal)}
+            className="px-1.5 py-0.5 rounded bg-white/5 hover:bg-white/10 text-[10px] font-mono text-gray-300"
+          >
+            -0.2
+          </button>
+          <input
+            type="range"
+            min="0"
+            max={Math.max(0.2, endVal - 0.2)}
+            step="0.1"
+            value={startVal}
+            onChange={(e) => onChange(parseFloat(e.target.value), endVal, true)}
+            className={`flex-1 h-1.5 bg-gray-700 rounded-lg appearance-none cursor-pointer ${sliderAccent}`}
+          />
+          <button
+            type="button"
+            onClick={() => onChange(Math.min(endVal - 0.2, startVal + 0.2), endVal)}
+            className="px-1.5 py-0.5 rounded bg-white/5 hover:bg-white/10 text-[10px] font-mono text-gray-300"
+          >
+            +0.2
+          </button>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <span className="text-[10px] text-gray-400 w-7">Out</span>
+          <button
+            type="button"
+            onClick={() => onChange(startVal, Math.max(startVal + 0.2, endVal - 0.2))}
+            className="px-1.5 py-0.5 rounded bg-white/5 hover:bg-white/10 text-[10px] font-mono text-gray-300"
+          >
+            -0.2
+          </button>
+          <input
+            type="range"
+            min={Math.min(maxDur, startVal + 0.2)}
+            max={maxDur}
+            step="0.1"
+            value={endVal}
+            onChange={(e) => onChange(startVal, parseFloat(e.target.value), true)}
+            className={`flex-1 h-1.5 bg-gray-700 rounded-lg appearance-none cursor-pointer ${sliderAccent}`}
+          />
+          <button
+            type="button"
+            onClick={() => onChange(startVal, Math.min(maxDur, endVal + 0.2))}
+            className="px-1.5 py-0.5 rounded bg-white/5 hover:bg-white/10 text-[10px] font-mono text-gray-300"
+          >
+            +0.2
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
 // ========== UNIFIED VOICE & AUDIO MIXER PANEL ==========
 const VoiceAudioMixerPanel = ({
   audioUrl,
   audioDuration,
+  audioTrimStart,
+  audioTrimEnd,
+  setAudioTrim,
   setAudio,
   clearAudio,
   bgmUrl,
   setBgmUrl,
+  bgmDuration,
+  bgmTrimStart,
+  bgmTrimEnd,
+  setBgmTrim,
   bgmVolume,
   setBgmVolume,
   volume,
@@ -1180,10 +1308,17 @@ const VoiceAudioMixerPanel = ({
 }: {
   audioUrl: string | null;
   audioDuration: number | null;
+  audioTrimStart: number;
+  audioTrimEnd: number | null;
+  setAudioTrim: (start: number, end: number | null, skipHistory?: boolean) => void;
   setAudio: (url: string, duration: number) => void;
   clearAudio: () => void;
   bgmUrl: string | null;
   setBgmUrl: (url: string | null) => void;
+  bgmDuration: number | null;
+  bgmTrimStart: number;
+  bgmTrimEnd: number | null;
+  setBgmTrim: (start: number, end: number | null, skipHistory?: boolean) => void;
   bgmVolume: number;
   setBgmVolume: (vol: number) => void;
   volume: number;
@@ -1321,16 +1456,35 @@ const VoiceAudioMixerPanel = ({
               )}
             </div>
 
-            {audioUrl && onAlignVideoToVo && (
-              <button
-                type="button"
-                onClick={() => onAlignVideoToVo()}
-                className="w-full py-2 px-3 rounded-xl border border-amber-400/35 bg-amber-400/10 hover:bg-amber-400/20 text-xs font-bold text-amber-300 flex items-center justify-center gap-1.5 transition"
-              >
-                <Sparkles className="w-3.5 h-3.5" />
-                Match Video Clips to VO ({audioDuration?.toFixed(1) || '--'}s)
-              </button>
+            {audioUrl && (
+              <AudioTrimControls
+                label="Voiceover"
+                totalDuration={audioDuration}
+                trimStart={audioTrimStart}
+                trimEnd={audioTrimEnd}
+                accentClass="emerald"
+                onChange={setAudioTrim}
+              />
             )}
+
+            {audioUrl && onAlignVideoToVo && (() => {
+              const voStart = Math.max(0, audioTrimStart || 0);
+              const voEnd =
+                audioTrimEnd && audioTrimEnd > voStart + 0.1
+                  ? audioTrimEnd
+                  : audioDuration || 0;
+              const trimmedVoDur = Math.max(0, voEnd - voStart);
+              return (
+                <button
+                  type="button"
+                  onClick={() => onAlignVideoToVo()}
+                  className="w-full py-2 px-3 rounded-xl border border-amber-400/35 bg-amber-400/10 hover:bg-amber-400/20 text-xs font-bold text-amber-300 flex items-center justify-center gap-1.5 transition"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  Match Video Clips to VO ({trimmedVoDur > 0 ? trimmedVoDur.toFixed(1) : '--'}s)
+                </button>
+              );
+            })()}
 
             {/* Mute Raw Video Audio Toggle */}
             <button
@@ -1404,6 +1558,17 @@ const VoiceAudioMixerPanel = ({
                 </button>
               )}
             </div>
+
+            {bgmUrl && (
+              <AudioTrimControls
+                label="BGM Loop"
+                totalDuration={bgmDuration}
+                trimStart={bgmTrimStart}
+                trimEnd={bgmTrimEnd}
+                accentClass="amber"
+                onChange={setBgmTrim}
+              />
+            )}
 
             <div>
               <div className="flex justify-between text-[11px] text-gray-400 mb-1">

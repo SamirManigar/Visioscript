@@ -2,7 +2,7 @@
 
 import { useState, useRef, useEffect } from 'react';
 import { useParams, useRouter } from 'next/navigation';
-import { Download, Loader2, AlertCircle, ArrowLeft, Save, Clock, Zap } from 'lucide-react';
+import { Download, Loader2, AlertCircle, ArrowLeft, Save, Clock, Menu } from 'lucide-react';
 
 // Core & Stores
 import { useTimelineStore } from '../../../core/stores/useTimelineStore';
@@ -51,6 +51,7 @@ export default function StudioPage() {
   const [showCuratorModal, setShowCuratorModal] = useState(false);
   const [showExportModal, setShowExportModal] = useState(false);
   const [mobileView, setMobileView] = useState<'tools' | 'timeline'>('tools');
+  const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
 
 
 
@@ -329,7 +330,7 @@ Write the complete timestamped voiceover script:`,
       // Step 5: Clean up and deduplicate the script
 
       // First pass: Remove markdown formatting and unwanted intro text
-      let cleanedScript = finalStreamedScript
+      const cleanedScript = finalStreamedScript
         .replace(/[#\"*]/g, "")
         .replace(/\*\*/g, "")
         .replace(/###/g, "")
@@ -396,11 +397,11 @@ Write the complete timestamped voiceover script:`,
       await setCachedAnalysis(file, polishedScript);
       console.log('✅ Analysis complete and cached!');
 
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('❌ Video analysis failed:', err);
 
       // Provide helpful error messages
-      const errorMessage = err?.message || 'Unknown error occurred';
+      const errorMessage = (err as { message?: string })?.message || 'Unknown error occurred';
 
       let userMessage = '❌ Video Analysis Failed\n\n';
 
@@ -619,7 +620,7 @@ Write the complete timestamped voiceover script:`,
           mediaToTranscribe.startsWith('/downloads/') ||
           mediaToTranscribe.startsWith('http');
 
-        let payload: Record<string, unknown> = {
+        const payload: Record<string, unknown> = {
           provider,
           language,
           romanize,
@@ -659,14 +660,14 @@ Write the complete timestamped voiceover script:`,
           throw new Error(data.error || 'No captions returned from API');
         }
 
-        const cleanCaptions = data.captions
-          .map((c: any) => ({
-            start: parseFloat(c.start),
-            end: parseFloat(c.end),
+        const cleanCaptions = (data.captions as Array<{ start: string | number; end: string | number; text?: string; words?: Array<{ word: string; start: number; end: number }> }>)
+          .map((c) => ({
+            start: parseFloat(String(c.start)),
+            end: parseFloat(String(c.end)),
             text: (c.text || '').trim(),
             words: Array.isArray(c.words) ? c.words : undefined,
           }))
-          .filter((c: any) => c.text.length > 0 && !/^\d+$/.test(c.text));
+          .filter((c) => c.text.length > 0 && !/^\d+$/.test(c.text));
 
         setCaptions(cleanCaptions);
         saveProject();
@@ -713,13 +714,13 @@ Write the complete timestamped voiceover script:`,
                   if (res.ok) {
                     const data = await res.json();
                     if (Array.isArray(data.captions) && data.captions.length > 0) {
-                      const validCaptions = data.captions
-                        .map((c: any) => ({
-                          start: parseFloat(c.start) + accumulatedOffset,
-                          end: Math.min(accumulatedOffset + clipDuration, parseFloat(c.end) + accumulatedOffset),
+                      const validCaptions = (data.captions as Array<{ start: string | number; end: string | number; text?: string }>)
+                        .map((c) => ({
+                          start: parseFloat(String(c.start)) + accumulatedOffset,
+                          end: Math.min(accumulatedOffset + clipDuration, parseFloat(String(c.end)) + accumulatedOffset),
                           text: (c.text || '').trim(),
                         }))
-                        .filter((c: any) => c.text.length > 0 && !/^\d+$/.test(c.text));
+                        .filter((c) => c.text.length > 0 && !/^\d+$/.test(c.text));
 
                       if (validCaptions.length > 0) {
                         allTimelineCaptions.push(...validCaptions);
@@ -797,13 +798,13 @@ Write the complete timestamped voiceover script:`,
           throw new Error(data.error || 'No captions returned from API');
         }
 
-        const cleanCaptions = data.captions
-          .map((c: any) => ({
+        const cleanCaptions = (data.captions as Array<{ start: string | number; end: string | number; text: string; words?: Array<{ word: string; start: number; end: number }> }>)
+          .map((c) => ({
             ...c,
-            start: parseFloat(c.start),
-            end: parseFloat(c.end)
+            start: parseFloat(String(c.start)),
+            end: parseFloat(String(c.end))
           }))
-          .filter((c: any) => {
+          .filter((c) => {
             const text = c.text.trim();
             if (/^\d+$/.test(text)) return false;
             if (/^\d{1,2}:\d{2}$/.test(text)) return false;
@@ -812,9 +813,10 @@ Write the complete timestamped voiceover script:`,
 
         setCaptions(cleanCaptions);
       }
-    } catch (e: any) {
+    } catch (e: unknown) {
+      const err = e as { message?: string };
       console.error('Transcription error:', e);
-      alert(`Transcription failed: ${e?.message || 'Please try again.'}`);
+      alert(`Transcription failed: ${err?.message || 'Please try again.'}`);
     } finally {
       setIsTranscribing(false);
     }
@@ -880,9 +882,10 @@ Write the complete timestamped voiceover script:`,
         st.setScript(data.suggestedVoiceoverScript);
       }
       saveProject();
-    } catch (err: any) {
+    } catch (err: unknown) {
+      const errObj = err as { message?: string };
       console.error('AI Reel Director error:', err);
-      alert(err?.message || 'AI Director failed. Please try again.');
+      alert(errObj?.message || 'AI Director failed. Please try again.');
     } finally {
       setIsDirectingReel(false);
     }
@@ -942,10 +945,19 @@ Write the complete timestamped voiceover script:`,
       <div className="flex-1 flex flex-col relative min-w-0 min-h-0">
 
         {/* Header Area */}
-        <div className="h-12 md:h-14 border-b border-white/[0.07] flex items-center justify-between gap-2 px-3 md:px-6 bg-[#0D0E13] shrink-0">
-          <div className="flex items-center gap-2 md:gap-3 min-w-0 flex-1">
+        <div className="h-12 md:h-14 border-b border-white/[0.07] flex items-center justify-between gap-1.5 sm:gap-2 px-2.5 md:px-6 bg-[#0D0E13] shrink-0">
+          <div className="flex items-center gap-1.5 md:gap-3 min-w-0 flex-1">
+            <button
+              type="button"
+              onClick={() => setMobileDrawerOpen(true)}
+              aria-label="Open editor side menu"
+              className="md:hidden w-9 h-9 rounded-xl bg-white/[0.06] hover:bg-white/10 border border-white/10 flex items-center justify-center text-amber-300 shrink-0"
+            >
+              <Menu className="w-4 h-4" />
+            </button>
             <button
               onClick={handleBack}
+              aria-label="Back to dashboard"
               className="flex items-center gap-1.5 px-2 md:px-3 py-1.5 text-xs md:text-sm text-gray-400 hover:text-white hover:bg-white/5 rounded-lg transition shrink-0"
             >
               <ArrowLeft className="w-4 h-4" />
@@ -1070,6 +1082,24 @@ Write the complete timestamped voiceover script:`,
           )}
         </div>
 
+        {/* MOBILE SLIDE-OUT SIDE MENU DRAWER */}
+        <Sidebar
+          activeTool={activeTool}
+          setActiveTool={setActiveTool}
+          drawerOpen={mobileDrawerOpen}
+          onCloseDrawer={() => setMobileDrawerOpen(false)}
+          mobileView={mobileView}
+          onSelectMobileView={setMobileView}
+          onSave={() => {
+            setAutoSaveStatus('saving');
+            saveProject();
+            setTimeout(() => setAutoSaveStatus('saved'), 400);
+          }}
+          onExport={() => setShowExportModal(true)}
+          onBack={handleBack}
+          canExport={Boolean(originalVideoUrl || clips.length > 0)}
+        />
+
         {/* MOBILE BOTTOM TOOL RAIL */}
         <div className="md:hidden shrink-0">
           <Sidebar
@@ -1099,7 +1129,7 @@ Write the complete timestamped voiceover script:`,
             </div>
             <div className="flex gap-3">
               <button onClick={() => setShowBackConfirm(false)} className="flex-1 px-4 py-2 bg-[#252525] hover:bg-[#303030] text-white rounded-lg text-sm font-medium transition">Cancel</button>
-              <button onClick={() => router.push('/')} className="flex-1 px-4 py-2 bg-red-600/10 hover:bg-red-600/20 text-red-400 rounded-lg text-sm font-medium transition">Don't Save</button>
+              <button onClick={() => router.push('/')} className="flex-1 px-4 py-2 bg-red-600/10 hover:bg-red-600/20 text-red-400 rounded-lg text-sm font-medium transition">Don&apos;t Save</button>
               <button onClick={() => { saveProject(); router.push('/'); }} className="flex-1 px-4 py-2 bg-purple-600 hover:bg-purple-500 text-white rounded-lg text-sm font-medium transition">Save & Leave</button>
             </div>
           </div>

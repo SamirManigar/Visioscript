@@ -41,7 +41,14 @@ export const Timeline = () => {
     originalVideoUrl,
     clips,
     audioUrl,
+    audioTrimStart,
+    audioTrimEnd,
+    setAudioTrim,
     bgmUrl,
+    bgmDuration,
+    bgmTrimStart,
+    bgmTrimEnd,
+    setBgmTrim,
     bgmVolume,
     captions,
     duration,
@@ -210,22 +217,29 @@ export const Timeline = () => {
   // ========== SINGLE-VIDEO THUMBNAIL GENERATION ==========
   useEffect(() => {
     if (!originalVideoUrl || hasClips) {
-      setThumbnails([]);
       return;
     }
 
-    setIsLoadingThumbnails(true);
+    let cancelled = false;
     const thumbnailCount = Math.min(40, Math.max(10, Math.floor(contentDuration / 2)));
 
     generateVideoThumbnails(originalVideoUrl, thumbnailCount)
       .then((thumbs) => {
-        setThumbnails(thumbs);
-        setIsLoadingThumbnails(false);
+        if (!cancelled) {
+          setThumbnails(thumbs);
+          setIsLoadingThumbnails(false);
+        }
       })
       .catch(() => {
-        setThumbnails([]);
-        setIsLoadingThumbnails(false);
+        if (!cancelled) {
+          setThumbnails([]);
+          setIsLoadingThumbnails(false);
+        }
       });
+
+    return () => {
+      cancelled = true;
+    };
   }, [originalVideoUrl, hasClips, contentDuration]);
 
   // ========== PLAYHEAD VISUAL POSITION & AUTO-SCROLL (DOES NOT FIGHT REMOTION PLAYER CLOCK) ==========
@@ -357,6 +371,56 @@ export const Timeline = () => {
     window.addEventListener('pointercancel', onUp);
   };
 
+  // ========== VOICEOVER / BGM EDGE TRIM HANDLER ==========
+  const startAudioTrackTrim = (
+    e: React.PointerEvent,
+    track: 'vo' | 'bgm',
+    edge: 'start' | 'end'
+  ) => {
+    e.stopPropagation();
+    e.preventDefault();
+    const st = useTimelineStore.getState();
+    const total = track === 'vo' ? st.audioDuration || contentDuration : st.bgmDuration || Math.max(contentDuration, 60);
+    const origStart = track === 'vo' ? st.audioTrimStart || 0 : st.bgmTrimStart || 0;
+    const origEnd =
+      track === 'vo'
+        ? st.audioTrimEnd && st.audioTrimEnd > origStart + 0.2
+          ? st.audioTrimEnd
+          : total
+        : st.bgmTrimEnd && st.bgmTrimEnd > origStart + 0.2
+          ? st.bgmTrimEnd
+          : total;
+    const apply = track === 'vo' ? setAudioTrim : setBgmTrim;
+
+    pushHistory();
+    const startX = e.clientX;
+    const pxPerSec = zoomLevel;
+
+    const onMove = (ev: PointerEvent) => {
+      const deltaSec = (ev.clientX - startX) / pxPerSec;
+      if (edge === 'start') {
+        const nextStart = Number(Math.max(0, Math.min(origEnd - 0.3, origStart + deltaSec)).toFixed(2));
+        apply(nextStart, origEnd, true);
+        setTrimToast(`${track.toUpperCase()} In: ${nextStart.toFixed(1)}s • Dur: ${(origEnd - nextStart).toFixed(1)}s`);
+      } else {
+        const nextEnd = Number(Math.max(origStart + 0.3, Math.min(total, origEnd + deltaSec)).toFixed(2));
+        apply(origStart, nextEnd, true);
+        setTrimToast(`${track.toUpperCase()} Out: ${nextEnd.toFixed(1)}s • Dur: ${(nextEnd - origStart).toFixed(1)}s`);
+      }
+    };
+
+    const onUp = () => {
+      setTrimToast(null);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+  };
+
   // ========== CAPTION DRAG / RESIZE HANDLER ==========
   const startCaptionDrag = (
     e: React.PointerEvent,
@@ -463,8 +527,19 @@ export const Timeline = () => {
 
   const videoTrackLeft = START_PADDING;
   const visualEndPx = (hasClips ? clipsTotalDuration : duration) * zoomLevel;
-  const fullReelWidthPx = Math.max(visualEndPx + outroDur * zoomLevel, (audioDuration || 0) * zoomLevel, 60);
-  const audioTrackWidth = audioDuration ? Math.max(40, audioDuration * zoomLevel) : visualEndPx;
+  const effectiveVoDur = useMemo(() => {
+    const raw = audioDuration || 0;
+    const s = Math.max(0, audioTrimStart || 0);
+    const e = audioTrimEnd && audioTrimEnd > s + 0.1 ? audioTrimEnd : raw;
+    return Math.max(0, e - s);
+  }, [audioDuration, audioTrimStart, audioTrimEnd]);
+  const fullReelWidthPx = Math.max(visualEndPx + outroDur * zoomLevel, effectiveVoDur * zoomLevel, 60);
+  const audioTrackWidth = effectiveVoDur > 0 ? Math.max(40, effectiveVoDur * zoomLevel) : visualEndPx;
+  const bgmTrimSpan = useMemo(() => {
+    const s = Math.max(0, bgmTrimStart || 0);
+    const rawEnd = bgmTrimEnd && bgmTrimEnd > s + 0.2 ? bgmTrimEnd : bgmDuration || contentDuration;
+    return Math.max(0.5, rawEnd - s);
+  }, [bgmTrimStart, bgmTrimEnd, bgmDuration, contentDuration]);
   const hasMedia = !!originalVideoUrl || hasClips;
 
   if (!hasMedia) {
@@ -615,22 +690,22 @@ export const Timeline = () => {
             </span>
           )}
 
-          {audioDuration && audioDuration > 0.5 && hasClips && (
+          {effectiveVoDur > 0.5 && hasClips && (
             <button
               type="button"
               onClick={alignClipsToVoiceover}
               className={`px-2.5 py-1 rounded-lg text-[11px] font-bold flex items-center gap-1 border transition shrink-0 ${
-                Math.abs(clipsTotalDuration - audioDuration) > 0.25
+                Math.abs(clipsTotalDuration - effectiveVoDur) > 0.25
                   ? 'bg-emerald-500/20 border-emerald-400/60 text-emerald-300 animate-pulse'
                   : 'bg-emerald-500/10 border-emerald-500/25 text-emerald-300'
               }`}
-              title={`Align video clips (${clipsTotalDuration.toFixed(1)}s) to VO (${audioDuration.toFixed(1)}s)`}
+              title={`Align video clips (${clipsTotalDuration.toFixed(1)}s) to VO (${effectiveVoDur.toFixed(1)}s)`}
             >
               <Sparkles className="w-3 h-3" />
               <span>
-                {Math.abs(clipsTotalDuration - audioDuration) > 0.25
-                  ? `Sync Video → VO (${audioDuration.toFixed(1)}s)`
-                  : `Synced ${audioDuration.toFixed(1)}s`}
+                {Math.abs(clipsTotalDuration - effectiveVoDur) > 0.25
+                  ? `Sync Video → VO (${effectiveVoDur.toFixed(1)}s)`
+                  : `Synced ${effectiveVoDur.toFixed(1)}s`}
               </span>
             </button>
           )}
@@ -874,7 +949,7 @@ export const Timeline = () => {
               )}
             </div>
 
-            {/* VOICEOVER TRACK */}
+            {/* VOICEOVER TRACK (TRIMMABLE EDGES) */}
             {(audioUrl || (hasClips && clips.some((c) => c.narrationAudioUrl))) && (
               <div
                 onClick={(e) => {
@@ -887,19 +962,32 @@ export const Timeline = () => {
                     zoomLevel;
                   setCurrentTime(Math.max(0, Math.min(contentDuration, t)));
                 }}
-                className="h-9 relative rounded-lg bg-gradient-to-r from-[#132939] to-[#132030] border border-emerald-500/45 overflow-hidden cursor-pointer"
+                className="h-9 relative rounded-lg bg-gradient-to-r from-[#132939] to-[#132030] border border-emerald-500/45 overflow-hidden cursor-pointer group"
                 style={{
                   left: `${START_PADDING}px`,
                   width: `${audioTrackWidth}px`,
                 }}
+                title="Drag left/right edges to trim Voiceover"
               >
+                <div
+                  onPointerDown={(e) => audioUrl && startAudioTrackTrim(e, 'vo', 'start')}
+                  onClick={(e) => e.stopPropagation()}
+                  style={{ touchAction: 'none' }}
+                  title="Drag to trim Voiceover start"
+                  className="absolute left-0 top-0 bottom-0 w-3 cursor-ew-resize bg-emerald-400/70 opacity-75 sm:opacity-0 group-hover:opacity-100 flex items-center justify-center z-20"
+                >
+                  <div className="w-0.5 h-5 bg-black/70 rounded-full" />
+                </div>
                 <div className="absolute inset-0 flex items-center px-3 gap-2 z-10 pointer-events-none">
                   <Music className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
                   <span className="text-[11px] text-emerald-100 font-bold truncate">
-                    Voiceover Combined • {audioDuration ? `${audioDuration.toFixed(1)}s` : 'Active'}
+                    Voiceover • {effectiveVoDur > 0 ? `${effectiveVoDur.toFixed(1)}s` : 'Active'}
+                    {(audioTrimStart > 0.05 || (audioDuration && effectiveVoDur < audioDuration - 0.1))
+                      ? ` (${(audioTrimStart || 0).toFixed(1)}s–${(audioTrimEnd || audioDuration || 0).toFixed(1)}s)`
+                      : ''}
                   </span>
                 </div>
-                <div className="absolute bottom-0 left-0 right-0 h-full opacity-20 flex items-end gap-1 px-2">
+                <div className="absolute bottom-0 left-0 right-0 h-full opacity-20 flex items-end gap-1 px-2 pointer-events-none">
                   {Array.from({ length: 48 }).map((_, i) => (
                     <div
                       key={i}
@@ -908,10 +996,19 @@ export const Timeline = () => {
                     />
                   ))}
                 </div>
+                <div
+                  onPointerDown={(e) => audioUrl && startAudioTrackTrim(e, 'vo', 'end')}
+                  onClick={(e) => e.stopPropagation()}
+                  style={{ touchAction: 'none' }}
+                  title="Drag to trim Voiceover end"
+                  className="absolute right-0 top-0 bottom-0 w-3 cursor-ew-resize bg-emerald-400/70 opacity-75 sm:opacity-0 group-hover:opacity-100 flex items-center justify-center z-20"
+                >
+                  <div className="w-0.5 h-5 bg-black/70 rounded-full" />
+                </div>
               </div>
             )}
 
-            {/* BACKGROUND MUSIC TRACK (EXACT REEL ALIGNMENT) */}
+            {/* BACKGROUND MUSIC TRACK (TRIMMABLE LOOP WINDOW & REEL ALIGNED) */}
             {bgmUrl && (
               <div
                 onClick={(e) => {
@@ -924,19 +1021,29 @@ export const Timeline = () => {
                     zoomLevel;
                   setCurrentTime(Math.max(0, Math.min(contentDuration, t)));
                 }}
-                className="h-8 relative rounded-lg bg-gradient-to-r from-[#281838] to-[#1b1228] border border-purple-500/45 overflow-hidden cursor-pointer"
+                className="h-8 relative rounded-lg bg-gradient-to-r from-[#281838] to-[#1b1228] border border-purple-500/45 overflow-hidden cursor-pointer group"
                 style={{
                   left: `${START_PADDING}px`,
                   width: `${fullReelWidthPx}px`,
                 }}
+                title="Drag left/right edges to trim BGM loop window"
               >
+                <div
+                  onPointerDown={(e) => startAudioTrackTrim(e, 'bgm', 'start')}
+                  onClick={(e) => e.stopPropagation()}
+                  style={{ touchAction: 'none' }}
+                  title="Drag to trim BGM start"
+                  className="absolute left-0 top-0 bottom-0 w-3 cursor-ew-resize bg-purple-400/75 opacity-75 sm:opacity-0 group-hover:opacity-100 flex items-center justify-center z-20"
+                >
+                  <div className="w-0.5 h-4 bg-black/70 rounded-full" />
+                </div>
                 <div className="absolute inset-0 flex items-center px-3 gap-2 z-10 pointer-events-none">
                   <Sparkles className="w-3 h-3 text-purple-300 shrink-0" />
                   <span className="text-[10px] text-purple-100 font-bold truncate">
-                    BGM Track • {Math.round((bgmVolume ?? 0.22) * 100)}% • Full Aligned ({contentDuration.toFixed(1)}s)
+                    BGM Track • {Math.round((bgmVolume ?? 0.22) * 100)}% • Loop {bgmTrimSpan.toFixed(1)}s → Reel ({contentDuration.toFixed(1)}s)
                   </span>
                 </div>
-                <div className="absolute bottom-0 left-0 right-0 h-full opacity-25 flex items-end gap-0.5 px-2">
+                <div className="absolute bottom-0 left-0 right-0 h-full opacity-25 flex items-end gap-0.5 px-2 pointer-events-none">
                   {Array.from({ length: 64 }).map((_, i) => (
                     <div
                       key={i}
@@ -944,6 +1051,15 @@ export const Timeline = () => {
                       style={{ height: `${20 + (Math.cos(i * 0.35) * 28 + 30)}%` }}
                     />
                   ))}
+                </div>
+                <div
+                  onPointerDown={(e) => startAudioTrackTrim(e, 'bgm', 'end')}
+                  onClick={(e) => e.stopPropagation()}
+                  style={{ touchAction: 'none' }}
+                  title="Drag to trim BGM end"
+                  className="absolute right-0 top-0 bottom-0 w-3 cursor-ew-resize bg-purple-400/75 opacity-75 sm:opacity-0 group-hover:opacity-100 flex items-center justify-center z-20"
+                >
+                  <div className="w-0.5 h-4 bg-black/70 rounded-full" />
                 </div>
               </div>
             )}
